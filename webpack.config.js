@@ -8,7 +8,8 @@ module.exports = (env, argv) => {
     mode: isDev ? 'development' : 'production',
     entry: './src/index.tsx',
     output: {
-      path: path.resolve(__dirname, 'dist'),
+      // 输出到 docs/：既供 GitHub Pages 使用，也是 WorkBuddy 站点的静态根目录
+      path: path.resolve(__dirname, 'docs'),
       filename: 'bundle.js',
       publicPath: './'
     },
@@ -77,7 +78,7 @@ module.exports = (env, argv) => {
     },
     plugins: [
       new HtmlWebpackPlugin({
-        template: './index.html',
+        template: './index.template.html',
         inject: 'body'
       })
     ]

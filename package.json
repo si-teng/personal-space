@@ -7,19 +7,20 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@tencent-ai/workbuddy-cloud-sdk": "0.1.4-dev.71e5d1e.202611161655",
+    "@tiptap/extension-placeholder": "^2.1.0",
+    "@tiptap/extension-underline": "^2.1.0",
+    "@tiptap/react": "^2.1.0",
+    "@tiptap/starter-kit": "^2.1.0",
+    "date-fns": "^2.30.0",
+    "file-saver": "^2.0.5",
+    "framer-motion": "^11.16.1",
+    "jszip": "^3.10.1",
+    "lucide-react": "^0.294.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
     "react-router-dom": "^6.8.0",
-    "recharts": "^2.10.0",
-    "date-fns": "^2.30.0",
-    "framer-motion": "^11.16.1",
-    "lucide-react": "^0.294.0",
-    "@tiptap/react": "^2.1.0",
-    "@tiptap/starter-kit": "^2.1.0",
-    "@tiptap/extension-placeholder": "^2.1.0",
-    "@tiptap/extension-underline": "^2.1.0",
-    "jszip": "^3.10.1",
-    "file-saver": "^2.0.5"
+    "recharts": "^2.10.0"
   },
   "devDependencies": {
     "@babel/core": "^7.23.5",
