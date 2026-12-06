@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { STORAGE_KEYS } from '../types';
 import { imageManager } from './imageManager';
+import { storage } from './storage';
 
 export type ImportMode = 'auto' | 'manual';
 
@@ -44,6 +45,18 @@ class DataImporter {
 
       this.saveDataToStorage(data, merge);
 
+      // 关键：storage.set 只写内存缓存，云端提交是防抖异步的。
+      // 不等它落地就刷新页面，未发送的请求会被卸载中断，表现为「导入成功但数据没了」。
+      const persisted = await storage.flush();
+      if (persisted.failedKeys.length > 0) {
+        return {
+          success: false,
+          message: `数据已读入，但同步到云端失败（${persisted.error ?? '未知错误'}）。请检查网络后重新导入，否则刷新后会丢失。`,
+          missingImages: imageResults.missing,
+          importedImages: imageResults.imported
+        };
+      }
+
       return {
         success: true,
         message: '数据导入成功',
@@ -81,6 +94,17 @@ class DataImporter {
       }
 
       this.saveDataToStorage(data, merge);
+
+      // 同 importFromZip：必须等云端写入真正完成，否则刷新即丢。
+      const persisted = await storage.flush();
+      if (persisted.failedKeys.length > 0) {
+        return {
+          success: false,
+          message: `数据已读入，但同步到云端失败（${persisted.error ?? '未知错误'}）。请检查网络后重新导入，否则刷新后会丢失。`,
+          missingImages,
+          importedImages
+        };
+      }
 
       return {
         success: true,
@@ -138,12 +162,17 @@ class DataImporter {
       this.mergeDataToStorage(data);
       return;
     }
-    if (data.profile) localStorage.setItem(STORAGE_KEYS.PROFILE, data.profile);
-    if (data.quotes) localStorage.setItem(STORAGE_KEYS.QUOTES, data.quotes);
-    if (data.gallery) localStorage.setItem(STORAGE_KEYS.GALLERY, data.gallery);
-    if (data.moodEntries) localStorage.setItem(STORAGE_KEYS.MOOD_ENTRIES, data.moodEntries);
-    if (data.moodTemplates) localStorage.setItem(STORAGE_KEYS.MOOD_TEMPLATES, data.moodTemplates);
-    if (data.inventory) localStorage.setItem(STORAGE_KEYS.INVENTORY, data.inventory);
+    const write = (key: string, json: string | null) => {
+      if (!json) return;
+      const parsed = storage.importFromJSON<unknown>(json);
+      if (parsed !== null && parsed !== undefined) storage.set(key, parsed);
+    };
+    write(STORAGE_KEYS.PROFILE, data.profile);
+    write(STORAGE_KEYS.QUOTES, data.quotes);
+    write(STORAGE_KEYS.GALLERY, data.gallery);
+    write(STORAGE_KEYS.MOOD_ENTRIES, data.moodEntries);
+    write(STORAGE_KEYS.MOOD_TEMPLATES, data.moodTemplates);
+    write(STORAGE_KEYS.INVENTORY, data.inventory);
   }
 
   private mergeDataToStorage(data: ImportData): void {
@@ -158,21 +187,17 @@ class DataImporter {
     for (const { key, field } of arrayFields) {
       const imported = data[field];
       if (!imported) continue;
-      try {
-        const importedArr = JSON.parse(imported) as Array<{ id: string }>;
-        if (!Array.isArray(importedArr)) continue;
-        const existingStr = localStorage.getItem(key);
-        const existingArr: Array<{ id: string }> = existingStr ? JSON.parse(existingStr) : [];
-        if (!Array.isArray(existingArr)) {
-          localStorage.setItem(key, imported);
-          continue;
-        }
-        const importIds = new Set(importedArr.map(i => i.id));
-        const kept = existingArr.filter(i => !importIds.has(i.id));
-        localStorage.setItem(key, JSON.stringify([...importedArr, ...kept]));
-      } catch {
-        localStorage.setItem(key, imported);
+      const importedArr = storage.importFromJSON<Array<{ id: string }>>(imported);
+      if (!Array.isArray(importedArr)) continue;
+
+      const existingArr = storage.get<Array<{ id: string }>>(key);
+      if (!Array.isArray(existingArr)) {
+        storage.set(key, importedArr);
+        continue;
       }
+      const importIds = new Set(importedArr.map((i) => i.id));
+      const kept = existingArr.filter((i) => !importIds.has(i.id));
+      storage.set(key, [...importedArr, ...kept]);
     }
 
     // profile: skip in merge mode to preserve existing user info
@@ -207,52 +232,44 @@ class DataImporter {
     let migrated = 0;
     let failed = 0;
     
-    const gallery = localStorage.getItem(STORAGE_KEYS.GALLERY);
-    if (gallery) {
-      try {
-        const items = JSON.parse(gallery);
-        for (const item of items) {
-          if (item.imageUrl && item.imageUrl.startsWith('data:')) {
-            try {
-              const blob = await this.base64ToBlob(item.imageUrl);
-              const file = new File([blob], 'image.jpg', { type: 'image/jpeg' });
-              const id = await imageManager.saveImage(file, 'gallery');
-              item.imageUrls = [id];
-              delete item.imageUrl;
-              migrated++;
-            } catch {
-              failed++;
-            }
+    const galleryItems = storage.get<Array<Record<string, unknown>>>(STORAGE_KEYS.GALLERY);
+    if (Array.isArray(galleryItems)) {
+      for (const item of galleryItems) {
+        const legacyUrl = item.imageUrl;
+        if (typeof legacyUrl === 'string' && legacyUrl.startsWith('data:')) {
+          try {
+            const blob = await this.base64ToBlob(legacyUrl);
+            const file = new File([blob], 'image.jpg', { type: 'image/jpeg' });
+            const id = await imageManager.saveImage(file, 'gallery');
+            item.imageUrls = [id];
+            delete item.imageUrl;
+            migrated++;
+          } catch {
+            failed++;
           }
         }
-        localStorage.setItem(STORAGE_KEYS.GALLERY, JSON.stringify(items));
-      } catch {
-        failed++;
       }
+      storage.set(STORAGE_KEYS.GALLERY, galleryItems);
     }
     
-    const inventory = localStorage.getItem(STORAGE_KEYS.INVENTORY);
-    if (inventory) {
-      try {
-        const items = JSON.parse(inventory);
-        for (const item of items) {
-          if (item.imageUrl && item.imageUrl.startsWith('data:')) {
-            try {
-              const blob = await this.base64ToBlob(item.imageUrl);
-              const file = new File([blob], 'image.jpg', { type: 'image/jpeg' });
-              const id = await imageManager.saveImage(file, 'inventory');
-              item.imageUrls = [id];
-              delete item.imageUrl;
-              migrated++;
-            } catch {
-              failed++;
-            }
+    const inventoryItems = storage.get<Array<Record<string, unknown>>>(STORAGE_KEYS.INVENTORY);
+    if (Array.isArray(inventoryItems)) {
+      for (const item of inventoryItems) {
+        const legacyUrl = item.imageUrl;
+        if (typeof legacyUrl === 'string' && legacyUrl.startsWith('data:')) {
+          try {
+            const blob = await this.base64ToBlob(legacyUrl);
+            const file = new File([blob], 'image.jpg', { type: 'image/jpeg' });
+            const id = await imageManager.saveImage(file, 'inventory');
+            item.imageUrls = [id];
+            delete item.imageUrl;
+            migrated++;
+          } catch {
+            failed++;
           }
         }
-        localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(items));
-      } catch {
-        failed++;
       }
+      storage.set(STORAGE_KEYS.INVENTORY, inventoryItems);
     }
     
     return { migrated, failed };

@@ -29,12 +29,12 @@ export default function Quotes() {
   const pickDailyQuote = (list: Quote[]): Quote | null => {
     if (list.length === 0) return null;
     const today = getTodayStr();
-    const stored = (() => { try { return JSON.parse(localStorage.getItem('quotes_daily') || 'null'); } catch { return null; } })();
+    const stored = storage.get<{ date: string; id: string }>('quotes_daily');
     if (stored && stored.date === today && list.some(q => q.id === stored.id)) {
       return list.find(q => q.id === stored.id) || list[Math.floor(Math.random() * list.length)];
     }
     const randomPick = list[Math.floor(Math.random() * list.length)];
-    localStorage.setItem('quotes_daily', JSON.stringify({ date: today, id: randomPick.id }));
+    storage.set('quotes_daily', { date: today, id: randomPick.id });
     return randomPick;
   };
 
@@ -112,7 +112,7 @@ export default function Quotes() {
 
   const selectQuote = (quote: Quote) => {
     setSelectedQuote(quote);
-    localStorage.setItem('quotes_daily', JSON.stringify({ date: getTodayStr(), id: quote.id }));
+    storage.set('quotes_daily', { date: getTodayStr(), id: quote.id });
   };
 
   const EMOJIS = ['📖', '📝', '💡', '🌟', '✨', '💭', '📚', '🎯', '🌿', '🍃', '🎨', '🔖'];

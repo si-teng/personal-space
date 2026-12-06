@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import { STORAGE_KEYS } from '../types';
 import { imageManager } from './imageManager';
+import { storage } from './storage';
 
 export type ExportMode = 'full' | 'data-only';
 
@@ -28,13 +29,17 @@ class DataExporter {
   }
 
   private collectData(): ExportData {
+    const dump = (key: string): string | null => {
+      const value = storage.get<unknown>(key);
+      return value === null || value === undefined ? null : JSON.stringify(value);
+    };
     return {
-      profile: localStorage.getItem(STORAGE_KEYS.PROFILE),
-      quotes: localStorage.getItem(STORAGE_KEYS.QUOTES),
-      gallery: localStorage.getItem(STORAGE_KEYS.GALLERY),
-      moodEntries: localStorage.getItem(STORAGE_KEYS.MOOD_ENTRIES),
-      moodTemplates: localStorage.getItem(STORAGE_KEYS.MOOD_TEMPLATES),
-      inventory: localStorage.getItem(STORAGE_KEYS.INVENTORY),
+      profile: dump(STORAGE_KEYS.PROFILE),
+      quotes: dump(STORAGE_KEYS.QUOTES),
+      gallery: dump(STORAGE_KEYS.GALLERY),
+      moodEntries: dump(STORAGE_KEYS.MOOD_ENTRIES),
+      moodTemplates: dump(STORAGE_KEYS.MOOD_TEMPLATES),
+      inventory: dump(STORAGE_KEYS.INVENTORY),
       exportTime: new Date().toISOString(),
       version: '2.0'
     };

@@ -1,18 +1,28 @@
 import { STORAGE_KEYS } from '../types';
+import { storage } from './storage';
 
+/**
+ * 备份辅助：数据已全部存于云端，此处的导出/导入走 storage 缓存快照。
+ * 主流程的导入导出请使用 dataExporter / dataImporter。
+ */
 export const fileStorage = {
   async exportAllData(): Promise<void> {
-    const data = {
-      profile: localStorage.getItem(STORAGE_KEYS.PROFILE),
-      quotes: localStorage.getItem(STORAGE_KEYS.QUOTES),
-      gallery: localStorage.getItem(STORAGE_KEYS.GALLERY),
-      moodEntries: localStorage.getItem(STORAGE_KEYS.MOOD_ENTRIES),
-      moodTemplates: localStorage.getItem(STORAGE_KEYS.MOOD_TEMPLATES),
-      inventory: localStorage.getItem(STORAGE_KEYS.INVENTORY),
-      exportTime: new Date().toISOString()
-    };
-    
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const snapshot: Record<string, unknown> = {};
+    (Object.keys(STORAGE_KEYS) as Array<keyof typeof STORAGE_KEYS>).forEach((name) => {
+      const value = storage.get(STORAGE_KEYS[name]);
+      if (value !== null && value !== undefined) snapshot[STORAGE_KEYS[name]] = value;
+    });
+
+    const blob = new Blob(
+      [
+        JSON.stringify(
+          { data: snapshot, exportTime: new Date().toISOString(), source: 'cloud' },
+          null,
+          2
+        ),
+      ],
+      { type: 'application/json' }
+    );
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -25,29 +35,18 @@ export const fileStorage = {
     return new Promise((resolve) => {
       const reader = new FileReader();
       reader.onload = (event) => {
-        try {
-          const data = JSON.parse(event.target?.result as string);
-          
-          if (data.profile) localStorage.setItem(STORAGE_KEYS.PROFILE, data.profile);
-          if (data.quotes) localStorage.setItem(STORAGE_KEYS.QUOTES, data.quotes);
-          if (data.gallery) localStorage.setItem(STORAGE_KEYS.GALLERY, data.gallery);
-          if (data.moodEntries) localStorage.setItem(STORAGE_KEYS.MOOD_ENTRIES, data.moodEntries);
-          if (data.moodTemplates) localStorage.setItem(STORAGE_KEYS.MOOD_TEMPLATES, data.moodTemplates);
-          if (data.inventory) localStorage.setItem(STORAGE_KEYS.INVENTORY, data.inventory);
-          
-          resolve(true);
-        } catch {
+        const parsed = storage.importFromJSON<{ data?: Record<string, unknown> }>(
+          event.target?.result as string
+        );
+        if (!parsed?.data) {
           resolve(false);
+          return;
         }
+        Object.entries(parsed.data).forEach(([key, value]) => storage.set(key, value));
+        resolve(true);
       };
       reader.onerror = () => resolve(false);
       reader.readAsText(file);
     });
   },
-
-  setupAutoSave(intervalMinutes: number = 30): void {
-    setInterval(() => {
-      this.exportAllData();
-    }, intervalMinutes * 60 * 1000);
-  }
 };

@@ -51,7 +51,7 @@ export default function Inventory() {
   const [viewerIndex, setViewerIndex] = useState(0);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
   const [tagColors, setTagColors] = useState<Record<string, number>>(() => {
-    try { return JSON.parse(localStorage.getItem(TAG_COLOR_KEY) || '{}'); } catch { return {}; }
+    return storage.get<Record<string, number>>(TAG_COLOR_KEY) ?? {};
   });
   const [formData, setFormData] = useState({
     name: '',
@@ -316,7 +316,7 @@ export default function Inventory() {
     const picked = available.length > 0 ? available[0] : Math.floor(Math.random() * THEME_COLORS.length);
     const newMap = { ...tagColors, [tag]: picked };
     setTagColors(newMap);
-    localStorage.setItem(TAG_COLOR_KEY, JSON.stringify(newMap));
+    storage.set(TAG_COLOR_KEY, newMap);
     return THEME_COLORS[picked];
   };
 
@@ -721,16 +721,16 @@ export default function Inventory() {
                       {editingTag === cat ? (
                         <>
                           <input value={editTagName} onChange={e => setEditTagName(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') { const newName = editTagName.trim(); if (newName && newName !== cat) { const updated = items.map(i => i.category === cat ? { ...i, category: newName } : i); saveItems(updated); const newMap = { ...tagColors, [newName]: tagColors[cat] }; delete newMap[cat]; setTagColors(newMap); localStorage.setItem(TAG_COLOR_KEY, JSON.stringify(newMap)); if (categoryFilter === cat) setCategoryFilter(newName); } setEditingTag(null); } if (e.key === 'Escape') setEditingTag(null); }}
+                            onKeyDown={e => { if (e.key === 'Enter') { const newName = editTagName.trim(); if (newName && newName !== cat) { const updated = items.map(i => i.category === cat ? { ...i, category: newName } : i); saveItems(updated); const newMap = { ...tagColors, [newName]: tagColors[cat] }; delete newMap[cat]; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); if (categoryFilter === cat) setCategoryFilter(newName); } setEditingTag(null); } if (e.key === 'Escape') setEditingTag(null); }}
                             className="flex-1 px-3 py-2 border border-indigo-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm" autoFocus />
-                          <button onClick={() => { const newName = editTagName.trim(); if (newName && newName !== cat) { const updated = items.map(i => i.category === cat ? { ...i, category: newName } : i); saveItems(updated); const newMap = { ...tagColors, [newName]: tagColors[cat] }; delete newMap[cat]; setTagColors(newMap); localStorage.setItem(TAG_COLOR_KEY, JSON.stringify(newMap)); if (categoryFilter === cat) setCategoryFilter(newName); } setEditingTag(null); }} className="p-1.5 text-green-600 hover:bg-green-50 rounded-lg"><Edit2 size={16} /></button>
+                          <button onClick={() => { const newName = editTagName.trim(); if (newName && newName !== cat) { const updated = items.map(i => i.category === cat ? { ...i, category: newName } : i); saveItems(updated); const newMap = { ...tagColors, [newName]: tagColors[cat] }; delete newMap[cat]; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); if (categoryFilter === cat) setCategoryFilter(newName); } setEditingTag(null); }} className="p-1.5 text-green-600 hover:bg-green-50 rounded-lg"><Edit2 size={16} /></button>
                           <button onClick={() => setEditingTag(null)} className="p-1.5 text-stone-400 hover:bg-stone-100 rounded-lg"><X size={16} /></button>
                         </>
                       ) : (
                         <>
                           <div className={`w-3 h-3 rounded-full shrink-0 ${tc.dot}`} />
                           <span className="flex-1 px-3 py-2 bg-stone-50 rounded-lg text-sm">{cat}</span>
-                          <select value={tagColors[cat] ?? 0} onChange={e => { const newMap = { ...tagColors, [cat]: parseInt(e.target.value) }; setTagColors(newMap); localStorage.setItem(TAG_COLOR_KEY, JSON.stringify(newMap)); }}
+                          <select value={tagColors[cat] ?? 0} onChange={e => { const newMap = { ...tagColors, [cat]: parseInt(e.target.value) }; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); }}
                             className="text-[10px] border border-stone-200 rounded px-1 py-1 bg-white">
                             {THEME_COLORS.map((tc, i) => <option key={i} value={i}>{tc.name}</option>)}
                           </select>
@@ -745,9 +745,9 @@ export default function Inventory() {
               </div>
               <div className="flex items-center gap-2 border-t border-stone-100 pt-4">
                 <input value={newTagName} onChange={e => setNewTagName(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') { const name = newTagName.trim(); if (name && !categories.includes(name)) { const used = new Set(Object.values(tagColors)); const avail = THEME_COLORS.map((_, i) => i).filter(i => !used.has(i)); const picked = avail.length > 0 ? avail[0] : 0; const newMap = { ...tagColors, [name]: picked }; setTagColors(newMap); localStorage.setItem(TAG_COLOR_KEY, JSON.stringify(newMap)); setNewTagName(''); } } }}
+                  onKeyDown={e => { if (e.key === 'Enter') { const name = newTagName.trim(); if (name && !categories.includes(name)) { const used = new Set(Object.values(tagColors)); const avail = THEME_COLORS.map((_, i) => i).filter(i => !used.has(i)); const picked = avail.length > 0 ? avail[0] : 0; const newMap = { ...tagColors, [name]: picked }; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); setNewTagName(''); } } }}
                   placeholder="输入新标签名称" className="flex-1 px-4 py-2 border border-stone-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm" />
-                <button onClick={() => { const name = newTagName.trim(); if (name && !categories.includes(name)) { const used = new Set(Object.values(tagColors)); const avail = THEME_COLORS.map((_, i) => i).filter(i => !used.has(i)); const picked = avail.length > 0 ? avail[0] : 0; const newMap = { ...tagColors, [name]: picked }; setTagColors(newMap); localStorage.setItem(TAG_COLOR_KEY, JSON.stringify(newMap)); setNewTagName(''); } }} disabled={!newTagName.trim()}
+                <button onClick={() => { const name = newTagName.trim(); if (name && !categories.includes(name)) { const used = new Set(Object.values(tagColors)); const avail = THEME_COLORS.map((_, i) => i).filter(i => !used.has(i)); const picked = avail.length > 0 ? avail[0] : 0; const newMap = { ...tagColors, [name]: picked }; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); setNewTagName(''); } }} disabled={!newTagName.trim()}
                   className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 text-sm">添加</button>
               </div>
             </div>
