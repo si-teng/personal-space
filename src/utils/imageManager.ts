@@ -45,11 +45,18 @@ const THUMB_PREFIX = 'thumbs';
 /**
  * 尺寸与质量参数。
  *
- * 旧值：长边 1600、质量 0.82 —— 上传即被降采样，查看大图时在 1080p 以上的屏幕上
- * 会看到明显的软边与压缩块。
- * 新值：长边 2560、质量 0.88 —— 覆盖绝大多数笔记本与手机高分屏；再往上提升，
- * 文件体积按面积平方增长，而肉眼收益已很小，属于不划算的支出。
+ * 原图默认**不再重编码**：文件原样上传，像素、色深、元数据全部保留，
+ * 查看大图即原始画质。只有超出下面的安全阈值时才做保护性压缩——
+ * 目的是挡住手机全景图、RAW 转出的巨幅图片，而不是削弱正常照片。
+ *
+ * 代价：手机照片单张 3–6MB，上传更慢、存储与流量成本约为压缩方案的 5–10 倍。
+ * 这是用户明确选择「清晰度优先」后的结果。
  */
+const RAW_MAX_EDGE = 4096;
+const RAW_MAX_BYTES = 8 * 1024 * 1024;
+const SAFETY_QUALITY = 0.92;
+
+/** 显式传入尺寸上限时使用的兜底值（历史调用方仍可要求缩小） */
 const FULL_MAX_EDGE = 2560;
 const FULL_QUALITY = 0.88;
 const THUMB_MAX_EDGE = 480;
@@ -98,6 +105,43 @@ class ImageManager {
     await this.requireUid();
   }
 
+  /** 读取图片实际像素尺寸；无法解码（如浏览器不支持的格式）时返回 null。 */
+  private readImageSize(file: File): Promise<{ width: number; height: number } | null> {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve({ width: img.naturalWidth, height: img.naturalHeight });
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      };
+      img.src = url;
+    });
+  }
+
+  /**
+   * 原图落地策略：默认零重编码、原样上传。
+   * 仅当长边超过 4096px 或体积超过 8MB 时，才压到 4096px / q0.92 作为安全兜底。
+   */
+  private async prepareOriginal(file: File): Promise<File> {
+    if (!file.type.startsWith('image/') || file.type === 'image/gif') return file;
+    const size = await this.readImageSize(file);
+    if (!size) return file;
+    const longEdge = Math.max(size.width, size.height);
+    if (longEdge <= RAW_MAX_EDGE && file.size <= RAW_MAX_BYTES) return file;
+
+    console.info(
+      '[imageManager] 原图超出安全阈值，转为 4096px 压缩：',
+      file.name,
+      `${size.width}×${size.height}`,
+      `${(file.size / 1024 / 1024).toFixed(1)}MB`
+    );
+    return this.compressImage(file, RAW_MAX_EDGE, RAW_MAX_EDGE, SAFETY_QUALITY);
+  }
+
   async saveImage(
     file: File,
     prefix: string = 'img',
@@ -108,13 +152,19 @@ class ImageManager {
     const uid = await this.requireUid();
     const id = customId || `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
 
-    // 原图：调用方可传更小的上限（说明书图等），但不会超过全局上限
-    const maxWidth = Math.min(options?.maxWidth ?? FULL_MAX_EDGE, FULL_MAX_EDGE);
-    const maxHeight = Math.min(options?.maxHeight ?? FULL_MAX_EDGE, FULL_MAX_EDGE);
-    const compressed = await this.compressImage(file, maxWidth, maxHeight, FULL_QUALITY);
+    // 调用方显式要求尺寸（头像等）才重编码；否则保持原始画质
+    const payload =
+      options?.maxWidth || options?.maxHeight
+        ? await this.compressImage(
+            file,
+            options.maxWidth ?? FULL_MAX_EDGE,
+            options.maxHeight ?? FULL_MAX_EDGE,
+            FULL_QUALITY
+          )
+        : await this.prepareOriginal(file);
 
-    const { error } = await cloud.storage.upload(this.objectPath(uid, id), compressed, {
-      contentType: compressed.type || 'image/jpeg',
+    const { error } = await cloud.storage.upload(this.objectPath(uid, id), payload, {
+      contentType: payload.type || 'image/jpeg',
       cacheControl: '86400',
       upsert: true,
       metadata: { purpose: prefix },
@@ -123,7 +173,7 @@ class ImageManager {
     this.urlCache.delete(id);
 
     // 缩略图失败不阻断上传：列表会回退到原图，只是慢一点
-    await this.uploadThumbnail(uid, id, compressed);
+    await this.uploadThumbnail(uid, id, payload);
     return id;
   }
 
@@ -413,13 +463,13 @@ class ImageManager {
     const uid = await this.requireUid();
     for (const [id, data] of Object.entries(images)) {
       const file = new File([data], id, { type: data.type || 'image/jpeg' });
-      const compressed = await this.compressImage(file, FULL_MAX_EDGE, FULL_MAX_EDGE, FULL_QUALITY);
-      const { error } = await cloud.storage.upload(this.objectPath(uid, id), compressed, {
-        contentType: compressed.type || 'image/jpeg',
+      const payload = await this.prepareOriginal(file);
+      const { error } = await cloud.storage.upload(this.objectPath(uid, id), payload, {
+        contentType: payload.type || 'image/jpeg',
         upsert: true,
       });
       if (error) throw new Error(error.message);
-      await this.uploadThumbnail(uid, id, compressed);
+      await this.uploadThumbnail(uid, id, payload);
     }
   }
 

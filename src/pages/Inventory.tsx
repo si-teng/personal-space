@@ -850,8 +850,6 @@ export default function Inventory() {
                       onUploadingChange={setUploading}
                       uploadPrefix="inventory"
                       maxImages={5}
-                      maxWidth={1600}
-                      maxHeight={1600}
                       emptyLabel="还没有物品照片"
                     />
                   </div>

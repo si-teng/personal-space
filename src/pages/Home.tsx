@@ -101,7 +101,11 @@ export default function Home() {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const compressed = await imageManager.compressImage(file, type === 'avatar' ? 400 : 1200, type === 'avatar' ? 400 : 800);
+      // 头像仍是小图（400px 足够）；封面是全屏背景，提升到 1920 宽以免放大后发糊
+      const compressed =
+        type === 'avatar'
+          ? await imageManager.compressImage(file, 400, 400, 0.85)
+          : await imageManager.compressImage(file, 1920, 1080, 0.9);
       const random = Math.random().toString(36).substr(2, 9);
       const customId = `${type}_${Date.now()}_${random}`;
       const imageId = await imageManager.saveImage(compressed, type, customId);

@@ -50,9 +50,10 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   coverId,
   onCoverChange,
   maxImages = 10,
-  // 与 imageManager 的全局上限一致：1600 在 1080p 以上屏幕查看大图会明显发软
-  maxWidth = 2560,
-  maxHeight = 2560,
+  // 默认不限制尺寸：原图原样上传，查看大图即原始画质。
+  // 只有显式传入上限的场景（头像等）才会重编码。
+  maxWidth,
+  maxHeight,
   onUploaded,
   emptyLabel = '还没有照片',
   emptyHint = '点击选择，或直接把图片拖进来',
