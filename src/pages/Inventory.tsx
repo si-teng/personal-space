@@ -1,12 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Search, Package, Calendar, DollarSign, FileText, Trash2, Edit2, Download, X, Image as ImageIcon, Link as LinkIcon, Loader2, Archive, Filter, Settings } from 'lucide-react';
+import { Plus, Search, Package, Calendar, DollarSign, FileText, Trash2, Edit2, Download, X, Image as ImageIcon, Link as LinkIcon, Loader2, Archive, Filter, Settings, Star } from 'lucide-react';
 import { InventoryItem } from '../types';
 import { storage } from '../utils/storage';
 import { STORAGE_KEYS } from '../types';
 import { imageManager } from '../utils/imageManager';
 import { ImageUploader } from '../components/ImageUploader';
 import { ImageViewer } from '../components/ImageViewer';
+import { ImagePlaceholder } from '../components/ImagePlaceholder';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import {
+  coverAfterRemoval,
+  dedupeIds,
+  deleteMediaBatchQuietly,
+  deleteMediaQuietly,
+  newMediaId,
+  resolveCoverId,
+} from '../utils/media';
 import { format, differenceInDays, parseISO } from 'date-fns';
 
 const STORAGE_KEY = STORAGE_KEYS.INVENTORY;
@@ -63,8 +73,25 @@ export default function Inventory() {
     notes: '',
     manualUrl: '',
     manualImageId: '',
-    imageIds: [] as string[]
+    imageIds: [] as string[],
+    coverId: ''
   });
+  /** 待确认的删除动作 */
+  const [confirm, setConfirm] = useState<
+    | { kind: 'deleteItem'; id: string; name: string }
+    | { kind: 'deletePhoto'; itemId: string; imageId: string; index: number }
+    | { kind: 'clearPhotos'; itemId: string; count: number }
+    | { kind: 'deleteTag'; tag: string; count: number }
+    | null
+  >(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  /**
+   * 本次编辑会话内新上传、尚未提交的文件。
+   * 取消编辑时要删掉，否则它们会永久留在云存储里成为孤儿（旧实现有这个问题）。
+   */
+  const sessionUploads = useRef<string[]>([]);
+  /** 编辑时被用户移除、但还没提交的说明书图，保存成功后才真正删除 */
+  const droppedManualId = useRef<string | null>(null);
 
   useEffect(() => {
     const saved = storage.get<InventoryItem[]>(STORAGE_KEY);
@@ -88,7 +115,7 @@ export default function Inventory() {
       const urls: Record<string, string> = {};
       for (const imageId of allImageIds) {
         try {
-          urls[imageId] = await imageManager.getImageUrl(imageId);
+          urls[imageId] = (await imageManager.getImageUrl(imageId)) ?? '';
         } catch {
           urls[imageId] = '';
         }
@@ -143,117 +170,222 @@ export default function Inventory() {
     yearly: { short: '年均', full: '年均成本' },
   };
 
+  const resetForm = () => {
+    setFormData({
+      name: '',
+      category: '',
+      purchaseDate: '',
+      retireDate: '',
+      cost: '',
+      costViewMode: 'daily',
+      notes: '',
+      manualUrl: '',
+      manualImageId: '',
+      imageIds: [],
+      coverId: ''
+    });
+    setManualType('link');
+    setEditingItem(null);
+  };
+
+  /**
+   * 保存台账条目。
+   * 关键修复：
+   * 1. 图片转存用唯一 ID，不再按数组下标命名——旧实现删掉中间一张再添加，
+   *    新图会拿到已被占用的 ID 并把原图覆盖掉。
+   * 2. 封面独立记录，删除封面后由保存逻辑回落，而不是靠"永远取第 0 张"。
+   * 3. 说明书的「链接 / 图片」互斥：切回链接模式时原图会被正确释放，不会留下无权引用的文件。
+   * 4. 允许 0 张照片（台账照片本就是可选的）。
+   */
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const itemId = editingItem?.id || Date.now().toString();
+    if (!formData.name.trim()) return;
 
-    const renamedImageIds: string[] = [];
-    for (let i = 0; i < formData.imageIds.length; i++) {
-      const oldId = formData.imageIds[i];
+    const itemId = editingItem?.id || newMediaId('item');
+    const sourceIds = dedupeIds(formData.imageIds);
+    const idMap = new Map<string, string>();
+    const finalImageIds: string[] = [];
+
+    for (const oldId of sourceIds) {
       if (oldId.startsWith('inventory_')) {
-        renamedImageIds.push(oldId);
-      } else {
-        const newId = `inventory_${itemId}_${i}`;
-        try {
-          const imageData = await imageManager.getImage(oldId);
-          if (imageData) {
-            const file = new File([imageData.data], `${newId}.jpg`, { type: imageData.type });
-            await imageManager.saveImage(file, 'inventory', newId);
-            await imageManager.deleteImage(oldId);
-          }
-        } catch (e) {
-          console.error('Failed to rename image:', e);
+        finalImageIds.push(oldId);
+        continue;
+      }
+      const newId = newMediaId(`inventory_${itemId}`);
+      try {
+        const record = await imageManager.getImage(oldId);
+        if (!record) {
+          finalImageIds.push(oldId);
+          continue;
         }
-        renamedImageIds.push(newId);
+        const file = new File([record.data], `${newId}.jpg`, { type: record.type || 'image/jpeg' });
+        await imageManager.saveImage(file, 'inventory', newId, { maxWidth: 1200, maxHeight: 1200 });
+        await deleteMediaQuietly(oldId);
+        idMap.set(oldId, newId);
+        finalImageIds.push(newId);
+      } catch (error) {
+        console.error('[Inventory] 图片转存失败', oldId, error);
+        finalImageIds.push(oldId);
       }
     }
 
-    let finalManualImageId = formData.manualImageId;
-    if (manualType === 'image' && formData.manualImageId && !formData.manualImageId.startsWith('manual_')) {
-      const newManualId = `manual_${itemId}`;
+    // 说明书图：仅在图片模式下保留；链接模式视为用户放弃了这张图
+    let finalManualImageId = manualType === 'image' ? formData.manualImageId : '';
+    if (finalManualImageId && !finalManualImageId.startsWith('manual_')) {
+      const newManualId = newMediaId(`manual_${itemId}`);
       try {
-        const imageData = await imageManager.getImage(formData.manualImageId);
-        if (imageData) {
-          const file = new File([imageData.data], `${newManualId}.jpg`, { type: imageData.type });
-          await imageManager.saveImage(file, 'manual', newManualId);
-          await imageManager.deleteImage(formData.manualImageId);
+        const record = await imageManager.getImage(finalManualImageId);
+        if (record) {
+          const file = new File([record.data], `${newManualId}.jpg`, { type: record.type || 'image/jpeg' });
+          await imageManager.saveImage(file, 'manual', newManualId, { maxWidth: 1200, maxHeight: 1200 });
+          await deleteMediaQuietly(finalManualImageId);
           finalManualImageId = newManualId;
         }
-      } catch (e) {
-        console.error('Failed to rename manual image:', e);
+      } catch (error) {
+        console.error('[Inventory] 说明书图转存失败', error);
       }
     }
+
+    const mappedCover = (formData.coverId && idMap.get(formData.coverId)) || formData.coverId;
+    const coverId = resolveCoverId(finalImageIds, mappedCover) ?? undefined;
 
     const newItem: InventoryItem = {
       id: itemId,
-      name: formData.name,
+      name: formData.name.trim(),
       category: formData.category,
       purchaseDate: formData.purchaseDate,
       retireDate: formData.retireDate || undefined,
-      cost: parseFloat(formData.cost),
+      cost: parseFloat(formData.cost) || 0,
       costViewMode: formData.costViewMode,
       notes: formData.notes,
       manualUrl: manualType === 'link' ? formData.manualUrl : undefined,
-      manualImageId: manualType === 'image' ? finalManualImageId : undefined,
-      imageUrls: renamedImageIds,
+      manualImageId: finalManualImageId || undefined,
+      imageUrls: finalImageIds,
+      coverImageId: coverId,
       createdAt: editingItem?.createdAt || new Date().toISOString()
     };
 
     if (editingItem) {
-      const oldImages = editingItem.imageUrls || [];
-      const newImages = renamedImageIds;
-      const removedImages = oldImages.filter(id => !newImages.includes(id));
-      for (const imageId of removedImages) {
-        try {
-          await imageManager.deleteImage(imageId);
-        } catch (e) {
-          console.error('Failed to delete image:', e);
-        }
-      }
+      const removedImages = (editingItem.imageUrls || []).filter((id) => !finalImageIds.includes(id));
+      if (removedImages.length > 0) await deleteMediaBatchQuietly(removedImages);
 
       if (editingItem.manualImageId && editingItem.manualImageId !== finalManualImageId) {
-        try {
-          await imageManager.deleteImage(editingItem.manualImageId);
-        } catch (e) {
-          console.error('Failed to delete manual image:', e);
-        }
+        await deleteMediaQuietly(editingItem.manualImageId);
       }
 
-      saveItems(items.map(i => i.id === editingItem.id ? newItem : i));
+      saveItems(items.map((i) => (i.id === editingItem.id ? newItem : i)));
     } else {
       saveItems([...items, newItem]);
     }
 
+    // 未提交的临时图已在上面转存并删除原文件，清空记录避免误清
+    sessionUploads.current = [];
+    droppedManualId.current = null;
     setShowModal(false);
-    setEditingItem(null);
-    setFormData({ name: '', category: '', purchaseDate: '', retireDate: '', cost: '', costViewMode: 'daily', notes: '', manualUrl: '', manualImageId: '', imageIds: [] });
-    setManualType('link');
+    resetForm();
   };
 
+  /** 删除整条台账（调用点已加二次确认） */
   const handleDelete = async (id: string) => {
-    const item = items.find(i => i.id === id);
-    if (item?.imageUrls) {
-      for (const imageId of item.imageUrls) {
-        try {
-          await imageManager.deleteImage(imageId);
-        } catch (e) {
-          console.error('Failed to delete image:', e);
-        }
-      }
-    }
-    if (item?.manualImageId) {
-      try {
-        await imageManager.deleteImage(item.manualImageId);
-      } catch (e) {
-        console.error('Failed to delete manual image:', e);
-      }
-    }
-    saveItems(items.filter(i => i.id !== id));
+    const item = items.find((i) => i.id === id);
+    saveItems(items.filter((i) => i.id !== id));
     if (showDetail?.id === id) setShowDetail(null);
+
+    if (item) {
+      await deleteMediaBatchQuietly(item.imageUrls || []);
+      if (item.manualImageId) await deleteMediaQuietly(item.manualImageId);
+    }
+  };
+
+  /** 详情页删除单张照片：不关闭弹窗，封面按规则回落 */
+  const deletePhoto = async (itemId: string, imageId: string) => {
+    const item = items.find((i) => i.id === itemId);
+    if (!item) return;
+    const remaining = (item.imageUrls || []).filter((id) => id !== imageId);
+    const nextCover = coverAfterRemoval(item.imageUrls || [], item.coverImageId, [imageId]) ?? undefined;
+    const updated: InventoryItem = { ...item, imageUrls: remaining, coverImageId: nextCover };
+
+    saveItems(items.map((i) => (i.id === itemId ? updated : i)));
+    if (showDetail?.id === itemId) setShowDetail(updated);
+    setImageUrls((prev) => {
+      const next = { ...prev };
+      delete next[imageId];
+      return next;
+    });
+    await deleteMediaQuietly(imageId);
+  };
+
+  const clearAllPhotos = async (itemId: string) => {
+    const item = items.find((i) => i.id === itemId);
+    if (!item) return;
+    const ids = item.imageUrls || [];
+    const updated: InventoryItem = { ...item, imageUrls: [], coverImageId: undefined };
+    saveItems(items.map((i) => (i.id === itemId ? updated : i)));
+    if (showDetail?.id === itemId) setShowDetail(updated);
+    setImageUrls((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => delete next[id]);
+      return next;
+    });
+    await deleteMediaBatchQuietly(ids);
+  };
+
+  /** 把某张图设为封面（详情页星标） */
+  const setCover = (itemId: string, imageId: string) => {
+    const item = items.find((i) => i.id === itemId);
+    if (!item) return;
+    const updated: InventoryItem = { ...item, coverImageId: imageId };
+    saveItems(items.map((i) => (i.id === itemId ? updated : i)));
+    if (showDetail?.id === itemId) setShowDetail(updated);
+  };
+
+  const runConfirm = async () => {
+    if (!confirm) return;
+    setConfirmBusy(true);
+    try {
+      if (confirm.kind === 'deleteItem') await handleDelete(confirm.id);
+      else if (confirm.kind === 'deletePhoto') await deletePhoto(confirm.itemId, confirm.imageId);
+      else if (confirm.kind === 'clearPhotos') await clearAllPhotos(confirm.itemId);
+      else if (confirm.kind === 'deleteTag') deleteTag(confirm.tag);
+    } finally {
+      setConfirmBusy(false);
+      setConfirm(null);
+    }
+  };
+
+  /** 删除分类标签：把该分类下的条目归为空分类，避免留下无法筛选的孤立值 */
+  const deleteTag = (tag: string) => {
+    saveItems(items.map((i) => (i.category === tag ? { ...i, category: '' } : i)));
+    const nextColors = { ...tagColors };
+    delete nextColors[tag];
+    setTagColors(nextColors);
+    storage.set(TAG_COLOR_KEY, nextColors);
+    if (categoryFilter === tag) setCategoryFilter('');
+    if (editingTag === tag) setEditingTag(null);
+  };
+
+  const discardSessionUploads = () => {
+    const pending = sessionUploads.current;
+    sessionUploads.current = [];
+    if (pending.length === 0) return;
+    const used = new Set<string>();
+    items.forEach((i) => (i.imageUrls || []).forEach((id) => used.add(id)));
+    const orphans = pending.filter((id) => !used.has(id));
+    if (orphans.length > 0) void deleteMediaBatchQuietly(orphans);
+  };
+
+  /** 表单取消：丢弃本次新上传、并保留原说明书图（不删文件） */
+  const cancelForm = () => {
+    discardSessionUploads();
+    droppedManualId.current = null;
+    setShowModal(false);
+    resetForm();
   };
 
   const openEdit = (item: InventoryItem) => {
     setEditingItem(item);
+    sessionUploads.current = [];
+    droppedManualId.current = null;
     setFormData({
       name: item.name,
       category: item.category,
@@ -264,16 +396,16 @@ export default function Inventory() {
       notes: item.notes || '',
       manualUrl: item.manualUrl || '',
       manualImageId: item.manualImageId || '',
-      imageIds: item.imageUrls || []
+      imageIds: item.imageUrls || [],
+      coverId: resolveCoverId(item.imageUrls, item.coverImageId) || ''
     });
     setManualType(item.manualImageId ? 'image' : 'link');
     setShowModal(true);
   };
 
   const openAdd = () => {
-    setEditingItem(null);
-    setFormData({ name: '', category: '', purchaseDate: '', retireDate: '', cost: '', costViewMode: 'daily', notes: '', manualUrl: '', manualImageId: '', imageIds: [] });
-    setManualType('link');
+    resetForm();
+    sessionUploads.current = [];
     setShowModal(true);
   };
 
@@ -325,11 +457,10 @@ export default function Inventory() {
     return THEME_COLORS[tagColors[tag]];
   };
 
-  const getCoverImage = (item: InventoryItem): string => {
-    if (item.imageUrls && item.imageUrls.length > 0) {
-      return imageUrls[item.imageUrls[0]] || '';
-    }
-    return '';
+  /** 精确封面：显式字段优先，其次第一张；都没有时返回 null，由占位图接管 */
+  const coverOf = (item: InventoryItem): { id: string | null; url: string } => {
+    const id = resolveCoverId(item.imageUrls, item.coverImageId);
+    return { id, url: id ? imageUrls[id] || '' : '' };
   };
 
   const getItemImages = (item: InventoryItem): string[] => {
@@ -357,27 +488,31 @@ export default function Inventory() {
   const handleManualImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value = '';
 
     const itemId = editingItem?.id || 'new';
-    const customId = `manual_${itemId}_${Date.now()}`;
+    const customId = newMediaId(`manual_${itemId}`);
 
     try {
-      const compressed = await imageManager.compressImage(file, 1200, 1200);
-      const imageId = await imageManager.saveImage(compressed, 'manual', customId);
+      const imageId = await imageManager.saveImage(file, 'manual', customId, { maxWidth: 1200, maxHeight: 1200 });
+      // 换图时旧图只标记待删，等保存成功后再清理，取消编辑不会误删
+      if (formData.manualImageId) droppedManualId.current = formData.manualImageId;
+      // 新图的签名 URL 要立刻塞进缓存，否则表单里的缩略图取不到地址、一直转圈
+      const url = await imageManager.getImageUrl(imageId);
+      if (url) setImageUrls(prev => ({ ...prev, [imageId]: url }));
       setFormData(prev => ({ ...prev, manualImageId: imageId }));
     } catch (error) {
       console.error('Failed to upload manual image:', error);
     }
   };
 
-  const removeManualImage = async () => {
-    if (formData.manualImageId) {
-      try {
-        await imageManager.deleteImage(formData.manualImageId);
-      } catch (e) {
-        console.error('Failed to delete manual image:', e);
-      }
-    }
+  /**
+   * 移除说明书图。
+   * 只清空表单引用，不在这里删文件——用户可能只是换一张或直接取消编辑，
+   * 旧实现立即删云文件，取消后原条目仍引用它，再打开就是破图。
+   */
+  const removeManualImage = () => {
+    if (formData.manualImageId) droppedManualId.current = formData.manualImageId;
     setFormData(prev => ({ ...prev, manualImageId: '' }));
   };
 
@@ -429,26 +564,29 @@ export default function Inventory() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredItems.map(item => (
+          {filteredItems.map(item => {
+            const cover = coverOf(item);
+            return (
             <motion.div key={item.id} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}
               className="bg-white rounded-2xl p-5 shadow-sm border border-stone-100 hover:shadow-md cursor-pointer transition-shadow"
               onClick={() => setShowDetail(item)}>
-              {getCoverImage(item) ? (
-                <div className="w-full aspect-[4/3] bg-stone-100 rounded-xl mb-4 overflow-hidden relative">
-                  <img src={getCoverImage(item)} alt={item.name} className="w-full h-full object-cover" />
-                  <span className={`absolute top-2 left-2 px-2 py-1 text-xs rounded-full backdrop-blur-sm ${(getTagColorOnly(item.category) || THEME_COLORS[0]).bg} ${(getTagColorOnly(item.category) || THEME_COLORS[0]).text}`}>{item.category}</span>
-                  {item.imageUrls && item.imageUrls.length > 1 && (
-                    <div className="absolute top-2 right-2 px-2 py-1 bg-black/50 text-white text-xs rounded-full">
-                      {item.imageUrls.length} 张
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="w-full aspect-[4/3] bg-stone-100 rounded-xl mb-4 flex items-center justify-center text-stone-400 relative">
-                  <ImageIcon className="w-12 h-12" />
-                  <span className={`absolute top-2 left-2 px-2 py-1 text-xs rounded-full backdrop-blur-sm ${(getTagColorOnly(item.category) || THEME_COLORS[0]).bg} ${(getTagColorOnly(item.category) || THEME_COLORS[0]).text}`}>{item.category}</span>
-                </div>
-              )}
+              <div className="w-full aspect-[4/3] bg-stone-100 rounded-xl mb-4 overflow-hidden relative">
+                {cover.id === null ? (
+                  <ImagePlaceholder label="暂无照片" hint="点击进入后添加" />
+                ) : cover.url ? (
+                  <img src={cover.url} alt={item.name} className="w-full h-full object-cover" />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-stone-300">
+                    <ImageIcon className="w-8 h-8" />
+                  </div>
+                )}
+                <span className={`absolute top-2 left-2 px-2 py-1 text-xs rounded-full backdrop-blur-sm ${(getTagColorOnly(item.category) || THEME_COLORS[0]).bg} ${(getTagColorOnly(item.category) || THEME_COLORS[0]).text}`}>{item.category || '未分类'}</span>
+                {item.imageUrls && item.imageUrls.length > 1 && (
+                  <div className="absolute top-2 right-2 px-2 py-1 bg-black/50 text-white text-xs rounded-full">
+                    {item.imageUrls.length} 张
+                  </div>
+                )}
+              </div>
               <div className="flex items-start justify-between mb-3">
                 <div>
                   <div className="flex items-center gap-2">
@@ -462,7 +600,11 @@ export default function Inventory() {
                 </div>
                 <div className="flex gap-1" onClick={e => e.stopPropagation()}>
                   <button onClick={() => openEdit(item)} className="p-2 text-stone-400 hover:text-indigo-600 transition-colors"><Edit2 className="w-4 h-4" /></button>
-                  <button onClick={() => handleDelete(item.id)} className="p-2 text-stone-400 hover:text-red-600 transition-colors"><Trash2 className="w-4 h-4" /></button>
+                  <button
+                    onClick={() => setConfirm({ kind: 'deleteItem', id: item.id, name: item.name })}
+                    className="p-2 text-stone-400 hover:text-red-600 transition-colors"
+                    title="删除这条台账"
+                  ><Trash2 className="w-4 h-4" /></button>
                 </div>
               </div>
               <div className="space-y-2 text-sm">
@@ -476,7 +618,8 @@ export default function Inventory() {
                 </div>
               </div>
             </motion.div>
-          ))}
+            );
+          })}
         </div>
 
         <AnimatePresence>
@@ -490,28 +633,90 @@ export default function Inventory() {
                   <button onClick={() => setShowDetail(null)} className="p-2 hover:bg-stone-100 rounded-lg"><X className="w-5 h-5" /></button>
                 </div>
 
-                {showDetail.imageUrls && showDetail.imageUrls.length > 0 && (
+                {(showDetail.imageUrls || []).length === 0 ? (
+                  <div className="mb-6 rounded-xl overflow-hidden h-48 bg-stone-50">
+                    <ImagePlaceholder
+                      variant="detail"
+                      onClick={() => { setShowDetail(null); openEdit(showDetail); }}
+                      label="这条台账还没有照片"
+                      hint="点击编辑并添加"
+                    />
+                  </div>
+                ) : (
                   <div className="mb-6">
-                    {showDetail.imageUrls.length === 1 ? (
-                      <img
-                        src={imageUrls[showDetail.imageUrls[0]]}
-                        alt={showDetail.name}
-                        className="w-full aspect-[4/3] object-cover rounded-xl cursor-zoom-in"
-                        onClick={() => openImageViewer(showDetail, 0)}
-                      />
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2">
-                        {showDetail.imageUrls.map((imageId, index) => (
-                          <img
-                            key={imageId}
-                            src={imageUrls[imageId]}
-                            alt={`${showDetail.name} - ${index + 1}`}
-                            className="w-full aspect-square object-cover rounded-xl cursor-zoom-in"
-                            onClick={() => openImageViewer(showDetail, index)}
-                          />
-                        ))}
-                      </div>
-                    )}
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-xs text-stone-500">
+                        共 {(showDetail.imageUrls || []).length} 张 · 封面为第{' '}
+                        {(showDetail.imageUrls || []).indexOf(
+                          resolveCoverId(showDetail.imageUrls, showDetail.coverImageId) || ''
+                        ) + 1}{' '}
+                        张
+                      </span>
+                      <button
+                        onClick={() =>
+                          setConfirm({
+                            kind: 'clearPhotos',
+                            itemId: showDetail.id,
+                            count: (showDetail.imageUrls || []).length,
+                          })
+                        }
+                        className="text-xs text-red-500 hover:text-red-600 px-2 py-1 rounded-md hover:bg-red-50"
+                      >
+                        清空照片
+                      </button>
+                    </div>
+
+                    <div className={(showDetail.imageUrls || []).length === 1 ? 'relative' : 'grid grid-cols-2 gap-2'}>
+                      {(showDetail.imageUrls || []).map((imageId, index) => {
+                        const isCover = resolveCoverId(showDetail.imageUrls, showDetail.coverImageId) === imageId;
+                        const url = imageUrls[imageId];
+                        const single = (showDetail.imageUrls || []).length === 1;
+                        return (
+                          <div key={imageId} className="relative rounded-xl overflow-hidden bg-stone-100">
+                            {url ? (
+                              <img
+                                src={url}
+                                alt={`${showDetail.name} - ${index + 1}`}
+                                className={`w-full object-cover cursor-zoom-in ${single ? 'aspect-[4/3]' : 'aspect-square'}`}
+                                onClick={() => openImageViewer(showDetail, index)}
+                              />
+                            ) : (
+                              <div className={`w-full flex items-center justify-center text-stone-300 ${single ? 'aspect-[4/3]' : 'aspect-square'}`}>
+                                <ImageIcon className="w-6 h-6" />
+                              </div>
+                            )}
+
+                            {isCover && (
+                              <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 text-[10px] bg-indigo-600 text-white rounded-full">
+                                封面
+                              </span>
+                            )}
+
+                            <div className="absolute top-1.5 right-1.5 flex gap-1.5">
+                              {!isCover && (
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); setCover(showDetail.id, imageId); }}
+                                  className="p-1.5 rounded-full bg-stone-900/60 text-white hover:bg-indigo-600 transition-colors"
+                                  title="设为封面"
+                                >
+                                  <Star size={13} />
+                                </button>
+                              )}
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirm({ kind: 'deletePhoto', itemId: showDetail.id, imageId, index });
+                                }}
+                                className="p-1.5 rounded-full bg-stone-900/60 text-white hover:bg-red-500 transition-colors"
+                                title="删除这张照片"
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -566,7 +771,10 @@ export default function Inventory() {
                 )}
                 <div className="flex gap-3 mt-6">
                   <button onClick={() => { setShowDetail(null); openEdit(showDetail); }} className="flex-1 py-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-colors">编辑</button>
-                  <button onClick={() => { handleDelete(showDetail.id); setShowDetail(null); }} className="flex-1 py-3 border border-red-200 text-red-600 rounded-xl hover:bg-red-50 transition-colors">删除</button>
+                  <button
+                    onClick={() => setConfirm({ kind: 'deleteItem', id: showDetail.id, name: showDetail.name })}
+                    className="flex-1 py-3 border border-red-200 text-red-600 rounded-xl hover:bg-red-50 transition-colors"
+                  >删除</button>
                 </div>
               </motion.div>
             </motion.div>
@@ -582,14 +790,20 @@ export default function Inventory() {
                 <h2 className="text-xl font-bold mb-4">{editingItem ? '编辑物品' : '添加物品'}</h2>
                 <form onSubmit={handleSubmit} className="space-y-4">
                   <div>
-                    <label className="block text-sm text-stone-600 mb-2">物品照片</label>
+                    <label className="block text-sm text-stone-600 mb-2">
+                      物品照片
+                      <span className="ml-1 text-xs font-normal text-stone-400">可留空</span>
+                    </label>
                     <ImageUploader
                       images={formData.imageIds}
                       onChange={(ids) => setFormData(prev => ({ ...prev, imageIds: ids }))}
+                      coverId={formData.coverId}
+                      onCoverChange={(id) => setFormData(prev => ({ ...prev, coverId: id }))}
+                      onUploaded={(id) => sessionUploads.current.push(id)}
                       maxImages={5}
-                      compress={true}
-                      maxWidth={400}
-                      maxHeight={400}
+                      maxWidth={1200}
+                      maxHeight={1200}
+                      emptyLabel="还没有物品照片"
                     />
                   </div>
                   <input type="text" placeholder="物品名称" value={formData.name} onChange={e => setFormData({ ...formData, name: e.target.value })}
@@ -674,7 +888,7 @@ export default function Inventory() {
                             <button
                               type="button"
                               onClick={removeManualImage}
-                              className="absolute top-1 right-1 p-1 bg-red-500 text-white rounded-full opacity-0 group-hover:opacity-100 transition-opacity"
+                              className="absolute top-1 right-1 p-1 bg-red-500 text-white rounded-full sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
                             >
                               <X className="w-3 h-3" />
                             </button>
@@ -696,7 +910,7 @@ export default function Inventory() {
                   </div>
 
                   <div className="flex gap-3 pt-4">
-                    <button type="button" onClick={() => setShowModal(false)} className="flex-1 py-3 border border-stone-200 rounded-xl hover:bg-stone-50 transition-colors">取消</button>
+                    <button type="button" onClick={cancelForm} className="flex-1 py-3 border border-stone-200 rounded-xl hover:bg-stone-50 transition-colors">取消</button>
                     <button type="submit" className="flex-1 py-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-colors">保存</button>
                   </div>
                 </form>
@@ -735,7 +949,7 @@ export default function Inventory() {
                             {THEME_COLORS.map((tc, i) => <option key={i} value={i}>{tc.name}</option>)}
                           </select>
                           <button onClick={() => { setEditingTag(cat); setEditTagName(cat); }} className="p-1.5 text-stone-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"><Edit2 size={16} /></button>
-                          <button onClick={() => { const updated = items.map(i => i.category === cat ? { ...i, category: '' } : i); saveItems(updated); if (categoryFilter === cat) setCategoryFilter(''); }} className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg"><Trash2 size={16} /></button>
+                          <button onClick={() => setConfirm({ kind: 'deleteTag', tag: cat, count: items.filter(i => i.category === cat).length })} className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg" title="删除标签"><Trash2 size={16} /></button>
                         </>
                       )}
                     </div>
@@ -759,6 +973,37 @@ export default function Inventory() {
           initialIndex={viewerIndex}
           isOpen={viewerOpen}
           onClose={() => setViewerOpen(false)}
+        />
+
+        <ConfirmDialog
+          open={confirm !== null}
+          title={
+            confirm?.kind === 'deleteItem'
+              ? `删除「${confirm.name}」？`
+              : confirm?.kind === 'deletePhoto'
+              ? `删除第 ${confirm.index + 1} 张照片？`
+              : confirm?.kind === 'clearPhotos'
+              ? `清空全部 ${confirm.count} 张照片？`
+              : confirm?.kind === 'deleteTag'
+              ? `删除分类「${confirm.tag}」？`
+              : ''
+          }
+          message={
+            confirm?.kind === 'deleteItem'
+              ? '这条台账及其全部照片、说明书图都会被删除，操作不可撤销。'
+              : confirm?.kind === 'deletePhoto'
+              ? '照片会被永久删除。如果它是封面，剩余的第一张会自动成为新封面。'
+              : confirm?.kind === 'clearPhotos'
+              ? '台账本身会保留，只保留名称与费用信息；照片无法恢复。'
+              : confirm?.kind === 'deleteTag'
+              ? confirm.count > 0
+                ? `该分类下有 ${confirm.count} 条台账，删除后它们会被归为「未分类」，记录内容不受影响。`
+                : '该分类下没有台账。'
+              : undefined
+          }
+          busy={confirmBusy}
+          onConfirm={runConfirm}
+          onCancel={() => setConfirm(null)}
         />
       </div>
     </div>

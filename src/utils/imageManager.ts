@@ -74,11 +74,16 @@ class ImageManager {
     await this.requireUid();
   }
 
-  async saveImage(file: File, prefix: string = 'img', customId?: string): Promise<string> {
+  async saveImage(
+    file: File,
+    prefix: string = 'img',
+    customId?: string,
+    options?: { maxWidth?: number; maxHeight?: number }
+  ): Promise<string> {
     if (storage.isDemoMode()) throw new Error('体验模式下无法上传图片，登录后即可保存到云端');
     const uid = await this.requireUid();
     const id = customId || `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
-    const compressed = await this.compressImage(file, 1600, 1600);
+    const compressed = await this.compressImage(file, options?.maxWidth ?? 1600, options?.maxHeight ?? 1600);
     const { error } = await cloud.storage.upload(this.objectPath(uid, id), compressed, {
       contentType: compressed.type || 'image/jpeg',
       cacheControl: '3600',

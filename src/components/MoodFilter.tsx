@@ -190,8 +190,9 @@ export default function MoodFilterComponent({ filter, onFilterChange, customMood
                         style={{
                           backgroundColor: localFilter.selectedMoods.includes(mood.id) ? mood.color + '20' : mood.color + '10',
                           color: mood.color,
-                          ringColor: mood.color,
-                        }}
+                          // ring 颜色必须走 Tailwind 的 CSS 变量；直接写 ringColor 不是合法样式属性，会被浏览器丢掉
+                          ['--tw-ring-color' as string]: mood.color,
+                        } as React.CSSProperties}
                       >
                         <span>{mood.icon}</span>
                         <span>{mood.name}</span>

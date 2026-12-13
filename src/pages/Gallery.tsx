@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, X, Filter, Edit2, Trash2, ChevronLeft, ChevronRight, Settings } from 'lucide-react';
+import { Plus, X, Filter, Edit2, Trash2, Settings, Star, ImageOff, Layers } from 'lucide-react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -10,9 +10,25 @@ import { storage } from '../utils/storage';
 import { imageManager } from '../utils/imageManager';
 import { ImageUploader } from '../components/ImageUploader';
 import { ImageViewer } from '../components/ImageViewer';
+import { ImagePlaceholder } from '../components/ImagePlaceholder';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import ItemInteractions from '../components/ItemInteractions';
+import {
+  coverAfterRemoval,
+  dedupeIds,
+  deleteMediaBatchQuietly,
+  deleteMediaQuietly,
+  newMediaId,
+  resolveCoverId,
+} from '../utils/media';
 
 const STORAGE_KEY = 'personal_space_gallery';
+
+type PendingConfirm =
+  | { kind: 'deleteItem'; itemId: string; title: string }
+  | { kind: 'deletePhoto'; itemId: string; imageId: string; index: number }
+  | { kind: 'clearPhotos'; itemId: string; count: number }
+  | { kind: 'deleteCategory'; category: string; count: number };
 
 export default function Gallery() {
   const [items, setItems] = useState<GalleryItem[]>([]);
@@ -33,12 +49,20 @@ export default function Gallery() {
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
+  const [formError, setFormError] = useState('');
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+
+  /** 本次编辑会话内新上传、尚未提交的图片，取消时需要清理，否则会成为云存储里的孤儿文件 */
+  const sessionUploads = useRef<string[]>([]);
+
   const [formData, setFormData] = useState({
     title: '',
     description: '',
     imageIds: [] as string[],
+    coverId: '',
     category: '摄影',
-    story: ''
+    story: '',
   });
 
   const storyEditor = useEditor({
@@ -60,124 +84,177 @@ export default function Gallery() {
   useEffect(() => {
     if (showAddModal || showDetailModal || showCategoryManager || viewerOpen) document.body.style.overflow = 'hidden';
     else document.body.style.overflow = '';
-    return () => { document.body.style.overflow = ''; };
+    return () => {
+      document.body.style.overflow = '';
+    };
   }, [showAddModal, showDetailModal, showCategoryManager, viewerOpen]);
 
   useEffect(() => {
+    let cancelled = false;
     const loadImageUrls = async () => {
       const allImageIds = new Set<string>();
-      items.forEach(item => {
-        item.imageUrls?.forEach(id => allImageIds.add(id));
+      items.forEach((item) => {
+        item.imageUrls?.forEach((id) => allImageIds.add(id));
       });
+      // 已缓存的 URL 直接复用，避免每次列表变更都为每张图重新签发
+      const missing = Array.from(allImageIds).filter((id) => !imageUrls[id]);
+      if (missing.length === 0) return;
 
       const entries = await Promise.all(
-        Array.from(allImageIds).map(async (imageId) => {
-          try { return [imageId, await imageManager.getImageUrl(imageId) || ''] as const; }
-          catch { return [imageId, ''] as const; }
+        missing.map(async (imageId) => {
+          try {
+            return [imageId, (await imageManager.getImageUrl(imageId)) || ''] as const;
+          } catch {
+            return [imageId, ''] as const;
+          }
         })
       );
-      setImageUrls(Object.fromEntries(entries));
+      if (cancelled) return;
+      setImageUrls((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
     };
-    loadImageUrls();
+    void loadImageUrls();
+    return () => {
+      cancelled = true;
+    };
   }, [items]);
 
   const sortedItems = [...items].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const filteredItems = activeCategory === '全部'
-    ? sortedItems
-    : sortedItems.filter(item => item.category === activeCategory);
+  const filteredItems =
+    activeCategory === '全部' ? sortedItems : sortedItems.filter((item) => item.category === activeCategory);
 
-  const getCoverImage = (item: GalleryItem): string => {
-    if (item.imageUrls && item.imageUrls.length > 0) {
-      return imageUrls[item.imageUrls[0]] || '';
-    }
-    return '';
+  /** 精确封面：显式字段优先，其次第一张，都没有则返回 null */
+  const coverOf = (item: GalleryItem): { id: string | null; url: string } => {
+    const id = resolveCoverId(item.imageUrls, item.coverImageId);
+    return { id, url: id ? imageUrls[id] || '' : '' };
   };
 
-  const getItemImages = (item: GalleryItem): string[] => {
-    if (!item.imageUrls) return [];
-    return item.imageUrls.map(id => imageUrls[id]).filter(Boolean);
+  const getItemUrls = (item: GalleryItem): string[] =>
+    (item.imageUrls || []).map((id) => imageUrls[id]).filter(Boolean);
+
+  const persistItems = (next: GalleryItem[]) => {
+    setItems(next);
+    storage.set(STORAGE_KEY, next);
   };
 
+  /**
+   * 保存作品。
+   * 与旧实现的三点差异：
+   * - 允许 0 张照片（只有标题与文字的作品是合法的），此前空数组会被静默拦下，用户点保存毫无反应；
+   * - 临时文件改名为唯一 ID，不再用数组下标 `${itemId}_${i}`，避免删掉中间一张后再添加时
+   *   新图与旧图重名、把旧图覆盖掉；
+   * - 封面按显式字段记录，并在图片移除后自动回落。
+   */
   const handleSubmit = async () => {
-    if (!formData.title || formData.imageIds.length === 0) return;
-    const storyContent = storyEditor?.getHTML() || '';
-    const itemId = selectedItem?.id || Date.now().toString();
+    const title = formData.title.trim();
+    if (!title) {
+      setFormError('请填写作品标题');
+      return;
+    }
+    setFormError('');
 
-    const renamedImageIds: string[] = [];
-    for (let i = 0; i < formData.imageIds.length; i++) {
-      const oldId = formData.imageIds[i];
+    const itemId = selectedItem?.id || newMediaId('item');
+    const sourceIds = dedupeIds(formData.imageIds);
+
+    const idMap = new Map<string, string>();
+    const finalIds: string[] = [];
+    for (const oldId of sourceIds) {
       if (oldId.startsWith('gallery_')) {
-        renamedImageIds.push(oldId);
-      } else {
-        const newId = `gallery_${itemId}_${i}`;
-        try {
-          const imageData = await imageManager.getImage(oldId);
-          if (imageData) {
-            const file = new File([imageData.data], `${newId}.jpg`, { type: imageData.type });
-            await imageManager.saveImage(file, 'gallery', newId);
-            await imageManager.deleteImage(oldId);
-          }
-        } catch (e) {
-          console.error('Failed to rename image:', e);
+        finalIds.push(oldId);
+        continue;
+      }
+      const newId = newMediaId(`gallery_${itemId}`);
+      try {
+        const record = await imageManager.getImage(oldId);
+        if (!record) {
+          // 读不到原文件时保留原引用，宁可显示占位也不要把这张图从记录里抹掉
+          finalIds.push(oldId);
+          continue;
         }
-        renamedImageIds.push(newId);
+        const file = new File([record.data], `${newId}.jpg`, { type: record.type || 'image/jpeg' });
+        await imageManager.saveImage(file, 'gallery', newId);
+        await deleteMediaQuietly(oldId);
+        idMap.set(oldId, newId);
+        finalIds.push(newId);
+      } catch (error) {
+        console.error('[Gallery] 图片转存失败', oldId, error);
+        finalIds.push(oldId);
       }
     }
+
+    const mappedCover = (formData.coverId && idMap.get(formData.coverId)) || formData.coverId;
+    const coverId = resolveCoverId(finalIds, mappedCover) ?? undefined;
 
     const newItem: GalleryItem = {
       id: itemId,
-      title: formData.title,
+      title,
       description: formData.description,
-      imageUrls: renamedImageIds,
+      imageUrls: finalIds,
+      coverImageId: coverId,
       category: formData.category,
-      story: storyContent,
+      story: storyEditor?.getHTML() || '',
       createdAt: selectedItem?.createdAt || new Date().toISOString(),
       likes: selectedItem?.likes,
-      comments: selectedItem?.comments
+      comments: selectedItem?.comments,
     };
 
     if (selectedItem) {
-      const oldImages = selectedItem.imageUrls || [];
-      const newImages = renamedImageIds;
-      const removedImages = oldImages.filter(id => !newImages.includes(id));
-      for (const imageId of removedImages) {
-        try {
-          await imageManager.deleteImage(imageId);
-        } catch (e) {
-          console.error('Failed to delete image:', e);
-        }
-      }
+      const removed = (selectedItem.imageUrls || []).filter((id) => !finalIds.includes(id));
+      if (removed.length > 0) await deleteMediaBatchQuietly(removed);
+      persistItems(items.map((i) => (i.id === selectedItem.id ? newItem : i)));
+    } else {
+      persistItems([...items, newItem]);
     }
 
-    const updated = selectedItem
-      ? items.map(i => i.id === selectedItem.id ? newItem : i)
-      : [...items, newItem];
-    setItems(updated);
-    storage.set(STORAGE_KEY, updated);
+    sessionUploads.current = [];
     closeModal();
   };
 
-  const handleDelete = async (id: string) => {
-    const item = items.find(i => i.id === id);
-    if (item?.imageUrls) {
-      for (const imageId of item.imageUrls) {
-        try {
-          await imageManager.deleteImage(imageId);
-        } catch (e) {
-          console.error('Failed to delete image:', e);
-        }
-      }
+  const deleteItem = async (id: string) => {
+    const item = items.find((i) => i.id === id);
+    persistItems(items.filter((i) => i.id !== id));
+    if (selectedItem?.id === id) {
+      setShowDetailModal(false);
+      setSelectedItem(null);
     }
-    const updated = items.filter(i => i.id !== id);
-    setItems(updated);
-    storage.set(STORAGE_KEY, updated);
-    if (selectedItem?.id === id) setShowDetailModal(false);
+    // 先让界面完成更新，再清理文件；清理失败只留下孤儿文件，不影响数据正确性
+    if (item) await deleteMediaBatchQuietly(item.imageUrls || []);
+  };
+
+  /** 从详情页删除单张照片：不关闭弹窗，封面按规则回落 */
+  const deletePhoto = async (itemId: string, imageId: string) => {
+    const item = items.find((i) => i.id === itemId);
+    if (!item) return;
+    const remaining = (item.imageUrls || []).filter((id) => id !== imageId);
+    const nextCover = coverAfterRemoval(item.imageUrls || [], item.coverImageId, [imageId]) ?? undefined;
+    const updatedItem: GalleryItem = { ...item, imageUrls: remaining, coverImageId: nextCover };
+
+    persistItems(items.map((i) => (i.id === itemId ? updatedItem : i)));
+    if (selectedItem?.id === itemId) setSelectedItem(updatedItem);
+    setImageUrls((prev) => {
+      const next = { ...prev };
+      delete next[imageId];
+      return next;
+    });
+    await deleteMediaQuietly(imageId);
+  };
+
+  const clearAllPhotos = async (itemId: string) => {
+    const item = items.find((i) => i.id === itemId);
+    if (!item) return;
+    const ids = item.imageUrls || [];
+    const updatedItem: GalleryItem = { ...item, imageUrls: [], coverImageId: undefined };
+    persistItems(items.map((i) => (i.id === itemId ? updatedItem : i)));
+    if (selectedItem?.id === itemId) setSelectedItem(updatedItem);
+    setImageUrls((prev) => {
+      const next = { ...prev };
+      ids.forEach((id) => delete next[id]);
+      return next;
+    });
+    await deleteMediaBatchQuietly(ids);
   };
 
   const handleUpdateItem = (updatedItem: GalleryItem) => {
-    const updated = items.map(i => i.id === updatedItem.id ? updatedItem : i);
-    setItems(updated);
-    storage.set(STORAGE_KEY, updated);
+    persistItems(items.map((i) => (i.id === updatedItem.id ? updatedItem : i)));
     if (selectedItem?.id === updatedItem.id) setSelectedItem(updatedItem);
   };
 
@@ -187,31 +264,62 @@ export default function Gallery() {
       title: item.title,
       description: item.description,
       imageIds: item.imageUrls || [],
+      coverId: resolveCoverId(item.imageUrls, item.coverImageId) || '',
       category: item.category,
-      story: item.story || ''
+      story: item.story || '',
     });
     storyEditor?.commands.setContent(item.story || '');
     setIsEditing(false);
+    setFormError('');
     setShowDetailModal(true);
   };
 
   const openAdd = () => {
     setSelectedItem(null);
-    setFormData({ title: '', description: '', imageIds: [], category: '摄影', story: '' });
+    sessionUploads.current = [];
+    setFormData({ title: '', description: '', imageIds: [], coverId: '', category: '摄影', story: '' });
     storyEditor?.commands.setContent('');
     setIsEditing(true);
+    setFormError('');
     setShowAddModal(true);
   };
 
-  const closeModal = () => {
+  const startEdit = () => {
+    if (!selectedItem) return;
+    sessionUploads.current = [];
+    setFormData({
+      title: selectedItem.title,
+      description: selectedItem.description,
+      imageIds: selectedItem.imageUrls || [],
+      coverId: resolveCoverId(selectedItem.imageUrls, selectedItem.coverImageId) || '',
+      category: selectedItem.category,
+      story: selectedItem.story || '',
+    });
+    storyEditor?.commands.setContent(selectedItem.story || '');
+    setFormError('');
+    setIsEditing(true);
+  };
+
+  /** 关闭编辑弹窗：本次新上传但未提交的文件要清掉，已提交的已在 sessionUploads 清空 */
+  const discardUncommittedUploads = () => {
+    const pending = sessionUploads.current;
+    sessionUploads.current = [];
+    if (pending.length === 0) return;
+    const used = new Set<string>();
+    items.forEach((i) => (i.imageUrls || []).forEach((id) => used.add(id)));
+    // 保存后 items 还是旧的（本轮刚保存的 item 也在这批 pending 中），所以按「是否在记录里」判断会误删。
+    // 这里只在用户确实放弃编辑时调用，调用点已区分保存与取消。
+    const orphans = pending.filter((id) => !used.has(id));
+    if (orphans.length > 0) void deleteMediaBatchQuietly(orphans);
+  };
+
+  const closeModal = (options?: { discardUploads?: boolean }) => {
+    if (options?.discardUploads) discardUncommittedUploads();
     setShowAddModal(false);
     setShowDetailModal(false);
     setSelectedItem(null);
     setIsEditing(false);
-  };
-
-  const startEdit = () => {
-    setIsEditing(true);
+    setFormError('');
   };
 
   const saveCategories = (newCategories: string[]) => {
@@ -241,45 +349,94 @@ export default function Gallery() {
       setEditingCat(null);
       return;
     }
-    const updatedCategories = categories.map(c => c === editingCat ? newName : c);
-    saveCategories(updatedCategories);
-    // Update all items with the old category
-    const updatedItems = items.map(item =>
-      item.category === editingCat ? { ...item, category: newName } : item
-    );
-    setItems(updatedItems);
-    storage.set(STORAGE_KEY, updatedItems);
+    saveCategories(categories.map((c) => (c === editingCat ? newName : c)));
+    persistItems(items.map((item) => (item.category === editingCat ? { ...item, category: newName } : item)));
     if (activeCategory === editingCat) setActiveCategory(newName);
     setEditingCat(null);
   };
 
-  const handleDeleteCat = (cat: string) => {
-    saveCategories(categories.filter(c => c !== cat));
+  /**
+   * 删除分类。
+   * 旧实现只从分类列表移除，分类下的作品仍带着这个已不存在的分类名，
+   * 既不在任何标签下可见、也无法在筛选器里找到。这里一并把它们归到「未分类」。
+   */
+  const deleteCategory = (cat: string) => {
+    const remaining = categories.filter((c) => c !== cat);
+    const finalCategories = remaining.includes('未分类') ? remaining : [...remaining, '未分类'];
+    saveCategories(finalCategories);
+    persistItems(items.map((item) => (item.category === cat ? { ...item, category: '未分类' } : item)));
     if (activeCategory === cat) setActiveCategory('全部');
+    if (editingCat === cat) setEditingCat(null);
   };
 
   const openImageViewer = (item: GalleryItem, index: number) => {
-    const images = getItemImages(item);
+    const images = getItemUrls(item);
     if (images.length > 0) {
       setViewerImages(images);
-      setViewerIndex(index);
+      setViewerIndex(Math.min(index, images.length - 1));
       setViewerOpen(true);
     }
   };
+
+  const runConfirm = async () => {
+    if (!confirm) return;
+    setConfirmBusy(true);
+    try {
+      if (confirm.kind === 'deleteItem') await deleteItem(confirm.itemId);
+      else if (confirm.kind === 'deletePhoto') await deletePhoto(confirm.itemId, confirm.imageId);
+      else if (confirm.kind === 'clearPhotos') await clearAllPhotos(confirm.itemId);
+      else if (confirm.kind === 'deleteCategory') deleteCategory(confirm.category);
+    } finally {
+      setConfirmBusy(false);
+      setConfirm(null);
+    }
+  };
+
+  const confirmCopy = (() => {
+    if (!confirm) return { title: '', message: undefined as React.ReactNode };
+    switch (confirm.kind) {
+      case 'deleteItem':
+        return {
+          title: `删除「${confirm.title}」？`,
+          message: '这条作品及其全部照片都会被删除，操作不可撤销。',
+        };
+      case 'deletePhoto':
+        return {
+          title: `删除第 ${confirm.index + 1} 张照片？`,
+          message: '照片会被永久删除。如果它是封面，剩余的第一张会自动成为新封面。',
+        };
+      case 'clearPhotos':
+        return {
+          title: `清空全部 ${confirm.count} 张照片？`,
+          message: '作品本身会保留，只保留标题与文字内容；照片无法恢复。',
+        };
+      case 'deleteCategory':
+        return {
+          title: `删除分类「${confirm.category}」？`,
+          message:
+            confirm.count > 0
+              ? `该分类下有 ${confirm.count} 条作品，删除分类后它们会被归到「未分类」，作品内容不受影响。`
+              : '该分类下没有作品。',
+        };
+    }
+  })();
 
   return (
     <div className="min-h-screen bg-stone-50 px-3 sm:px-6 py-6">
       <div className="max-w-6xl mx-auto">
         <div className="flex items-center justify-between mb-8">
           <h1 className="text-3xl font-bold text-stone-800">作品画廊</h1>
-          <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors">
+          <button
+            onClick={openAdd}
+            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
+          >
             <Plus size={20} /> 添加作品
           </button>
         </div>
 
-        <div className="flex items-center gap-2 mb-6">
+        <div className="flex items-center gap-2 mb-6 flex-wrap">
           <Filter size={18} className="text-stone-500" />
-          {categories.map(cat => (
+          {categories.map((cat) => (
             <button
               key={cat}
               onClick={() => setActiveCategory(cat)}
@@ -300,87 +457,123 @@ export default function Gallery() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredItems.map(item => (
-            <motion.div
-              key={item.id}
-              initial={{ opacity: 0, y: 20 }}
-              animate={{ opacity: 1, y: 0 }}
-              onClick={() => openDetail(item)}
-              className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-shadow cursor-pointer"
-            >
-              <div className="aspect-[4/3] bg-stone-100 relative">
-                {getCoverImage(item) ? (
-                  <img src={getCoverImage(item)} alt={item.title} className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-stone-400">
-                    无图片
-                  </div>
-                )}
-                {item.imageUrls && item.imageUrls.length > 1 && (
-                  <div className="absolute top-2 right-2 px-2 py-1 bg-black/50 text-white text-xs rounded-full">
-                    {item.imageUrls.length} 张
-                  </div>
-                )}
-              </div>
-              <div className="p-4">
-                <div className="flex items-start justify-between">
-                  <span className="text-xs text-indigo-600 font-medium">{item.category}</span>
-                  <span className="text-xs text-stone-400 ml-2 shrink-0">
-                    {new Date(item.createdAt).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })} {new Date(item.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
-                  </span>
+          {filteredItems.map((item) => {
+            const cover = coverOf(item);
+            return (
+              <motion.div
+                key={item.id}
+                initial={{ opacity: 0, y: 20 }}
+                animate={{ opacity: 1, y: 0 }}
+                onClick={() => openDetail(item)}
+                className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-shadow cursor-pointer"
+              >
+                <div className="aspect-[4/3] bg-stone-100 relative">
+                  {cover.id === null ? (
+                    <ImagePlaceholder label="暂无照片" hint="点击进入后添加" />
+                  ) : cover.url ? (
+                    <img src={cover.url} alt={item.title} className="w-full h-full object-cover" />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-stone-300">
+                      <ImageOff size={22} />
+                    </div>
+                  )}
+                  {item.imageUrls && item.imageUrls.length > 1 && (
+                    <div className="absolute top-2 right-2 px-2 py-1 bg-black/50 text-white text-xs rounded-full">
+                      {item.imageUrls.length} 张
+                    </div>
+                  )}
                 </div>
-                <h3 className="text-lg font-semibold text-stone-800 mt-1">{item.title}</h3>
-                <p className="text-stone-500 text-sm mt-2 line-clamp-1">{item.description}</p>
-                <ItemInteractions item={item} userName={userName} onUpdate={handleUpdateItem} variant="grid" />
-              </div>
-            </motion.div>
-          ))}
+                <div className="p-4">
+                  <div className="flex items-start justify-between">
+                    <span className="text-xs text-indigo-600 font-medium">{item.category}</span>
+                    <span className="text-xs text-stone-400 ml-2 shrink-0">
+                      {new Date(item.createdAt).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })}{' '}
+                      {new Date(item.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </div>
+                  <h3 className="text-lg font-semibold text-stone-800 mt-1">{item.title}</h3>
+                  <p className="text-stone-500 text-sm mt-2 line-clamp-1">{item.description}</p>
+                  <ItemInteractions item={item} userName={userName} onUpdate={handleUpdateItem} variant="grid" />
+                </div>
+              </motion.div>
+            );
+          })}
         </div>
 
+        {/* ========== 编辑 / 新增 ========== */}
         <AnimatePresence>
           {(showAddModal || (showDetailModal && isEditing)) && (
             <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
               className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
             >
               <motion.div
-                initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.9 }}
+                initial={{ scale: 0.9 }}
+                animate={{ scale: 1 }}
+                exit={{ scale: 0.9 }}
                 className="bg-white rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto"
               >
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-xl font-bold">{selectedItem ? '编辑作品' : '添加新作品'}</h2>
-                  <button onClick={closeModal} className="p-2 hover:bg-stone-100 rounded-lg"><X size={20} /></button>
+                  <button onClick={() => closeModal({ discardUploads: true })} className="p-2 hover:bg-stone-100 rounded-lg">
+                    <X size={20} />
+                  </button>
                 </div>
 
                 <div className="space-y-4">
                   <div>
-                    <label className="block text-sm font-medium text-stone-700 mb-2">作品图片</label>
+                    <label className="block text-sm font-medium text-stone-700 mb-2">
+                      作品图片
+                      <span className="ml-1 font-normal text-stone-400 text-xs">可留空，仅保存文字</span>
+                    </label>
                     <ImageUploader
                       images={formData.imageIds}
-                      onChange={(ids) => setFormData(prev => ({ ...prev, imageIds: ids }))}
+                      onChange={(ids) => setFormData((prev) => ({ ...prev, imageIds: ids }))}
+                      coverId={formData.coverId}
+                      onCoverChange={(id) => setFormData((prev) => ({ ...prev, coverId: id }))}
+                      onUploaded={(id) => sessionUploads.current.push(id)}
                       maxImages={10}
+                      emptyLabel="还没有作品照片"
                     />
                   </div>
 
                   <input
-                    type="text" placeholder="作品标题"
+                    type="text"
+                    placeholder="作品标题（必填）"
                     value={formData.title}
-                    onChange={e => setFormData(prev => ({ ...prev, title: e.target.value }))}
-                    className="w-full px-4 py-2 border border-stone-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
+                    onChange={(e) => {
+                      setFormData((prev) => ({ ...prev, title: e.target.value }));
+                      if (formError) setFormError('');
+                    }}
+                    className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none ${
+                      formError ? 'border-red-300 bg-red-50/40' : 'border-stone-200'
+                    }`}
                   />
+                  {formError && <p className="text-xs text-red-500 -mt-2">{formError}</p>}
+
                   <select
                     value={formData.category}
-                    onChange={e => setFormData(prev => ({ ...prev, category: e.target.value }))}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, category: e.target.value }))}
                     className="w-full px-4 py-2 border border-stone-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
                   >
-                    {categories.filter(c => c !== '全部').map(c => <option key={c} value={c}>{c}</option>)}
+                    {categories
+                      .filter((c) => c !== '全部')
+                      .map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
                   </select>
+
                   <textarea
                     placeholder="简短描述（卡片展示）"
                     value={formData.description}
-                    onChange={e => setFormData(prev => ({ ...prev, description: e.target.value }))}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
                     className="w-full px-4 py-2 border border-stone-200 rounded-lg h-20 resize-none focus:ring-2 focus:ring-indigo-500 outline-none"
                   />
+
                   <div>
                     <label className="block text-sm font-medium text-stone-700 mb-2">作品故事</label>
                     <div className="border border-stone-200 rounded-lg p-3 min-h-[150px] prose prose-sm max-w-none">
@@ -390,57 +583,166 @@ export default function Gallery() {
                 </div>
 
                 <div className="flex gap-3 mt-6">
-                  <button onClick={closeModal} className="flex-1 py-2 border border-stone-200 rounded-lg hover:bg-stone-50">取消</button>
-                  <button onClick={handleSubmit} className="flex-1 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">保存</button>
+                  <button
+                    onClick={() => closeModal({ discardUploads: true })}
+                    className="flex-1 py-2 border border-stone-200 rounded-lg hover:bg-stone-50"
+                  >
+                    取消
+                  </button>
+                  <button
+                    onClick={handleSubmit}
+                    className="flex-1 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"
+                  >
+                    保存
+                  </button>
                 </div>
               </motion.div>
             </motion.div>
           )}
         </AnimatePresence>
 
+        {/* ========== 详情 ========== */}
         <AnimatePresence>
           {showDetailModal && selectedItem && !isEditing && (
             <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
               className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
             >
               <motion.div
-                initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.9 }}
+                initial={{ scale: 0.9 }}
+                animate={{ scale: 1 }}
+                exit={{ scale: 0.9 }}
                 className="bg-white rounded-2xl p-6 w-full max-w-3xl max-h-[90vh] overflow-y-auto"
               >
                 <div className="flex items-center justify-between mb-4">
                   <span className="text-sm text-indigo-600 font-medium">{selectedItem.category}</span>
                   <div className="flex gap-2">
-                    <button onClick={startEdit} className="p-2 text-stone-600 hover:bg-stone-100 rounded-lg"><Edit2 size={18} /></button>
-                    <button onClick={() => handleDelete(selectedItem.id)} className="p-2 text-red-600 hover:bg-red-50 rounded-lg"><Trash2 size={18} /></button>
-                    <button onClick={closeModal} className="p-2 hover:bg-stone-100 rounded-lg"><X size={20} /></button>
+                    <button
+                      onClick={() => setConfirm({ kind: 'deleteItem', itemId: selectedItem.id, title: selectedItem.title })}
+                      className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
+                      title="删除整条作品"
+                    >
+                      <Trash2 size={18} />
+                    </button>
+                    <button onClick={() => closeModal()} className="p-2 hover:bg-stone-100 rounded-lg">
+                      <X size={20} />
+                    </button>
                   </div>
                 </div>
 
-                {selectedItem.imageUrls && selectedItem.imageUrls.length > 0 && (
-                  <div className="mb-6">
-                    {selectedItem.imageUrls.length === 1 ? (
-                      <img
-                        src={imageUrls[selectedItem.imageUrls[0]]}
-                        alt={selectedItem.title}
-                        className="w-full h-64 object-cover rounded-xl cursor-zoom-in"
-                        onClick={() => openImageViewer(selectedItem, 0)}
+                {/* 照片区：数量为 0 时给出占位与添加入口 */}
+                <div className="mb-5">
+                  {(selectedItem.imageUrls || []).length === 0 ? (
+                    <div className="rounded-xl overflow-hidden h-56 bg-stone-50">
+                      <ImagePlaceholder
+                        variant="detail"
+                        onClick={startEdit}
+                        label="这条作品还没有照片"
+                        hint="点击编辑并添加照片"
                       />
-                    ) : (
-                      <div className="grid grid-cols-2 gap-2">
-                        {selectedItem.imageUrls.map((imageId, index) => (
-                          <img
-                            key={imageId}
-                            src={imageUrls[imageId]}
-                            alt={`${selectedItem.title} - ${index + 1}`}
-                            className="w-full h-40 object-cover rounded-xl cursor-zoom-in"
-                            onClick={() => openImageViewer(selectedItem, index)}
-                          />
-                        ))}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex items-center justify-between mb-2">
+                        <span className="text-xs text-stone-500 flex items-center gap-1">
+                          <Layers size={13} />
+                          共 {(selectedItem.imageUrls || []).length} 张 · 封面为第{' '}
+                          {(selectedItem.imageUrls || []).indexOf(
+                            resolveCoverId(selectedItem.imageUrls, selectedItem.coverImageId) || ''
+                          ) + 1}{' '}
+                          张
+                        </span>
+                        <button
+                          onClick={() =>
+                            setConfirm({
+                              kind: 'clearPhotos',
+                              itemId: selectedItem.id,
+                              count: (selectedItem.imageUrls || []).length,
+                            })
+                          }
+                          className="text-xs text-red-500 hover:text-red-600 px-2 py-1 rounded-md hover:bg-red-50"
+                        >
+                          清空照片
+                        </button>
                       </div>
-                    )}
-                  </div>
-                )}
+
+                      <div
+                        className={
+                          (selectedItem.imageUrls || []).length === 1
+                            ? 'relative'
+                            : 'grid grid-cols-2 gap-2'
+                        }
+                      >
+                        {(selectedItem.imageUrls || []).map((imageId, index) => {
+                          const isCover =
+                            resolveCoverId(selectedItem.imageUrls, selectedItem.coverImageId) === imageId;
+                          const url = imageUrls[imageId];
+                          return (
+                            <div key={imageId} className="relative group rounded-xl overflow-hidden bg-stone-100">
+                              {url ? (
+                                <img
+                                  src={url}
+                                  alt={`${selectedItem.title} - ${index + 1}`}
+                                  className={`w-full object-cover cursor-zoom-in ${
+                                    (selectedItem.imageUrls || []).length === 1 ? 'h-64' : 'h-40'
+                                  }`}
+                                  onClick={() => openImageViewer(selectedItem, index)}
+                                />
+                              ) : (
+                                <div
+                                  className={`w-full flex items-center justify-center text-stone-300 ${
+                                    (selectedItem.imageUrls || []).length === 1 ? 'h-64' : 'h-40'
+                                  }`}
+                                >
+                                  <ImageOff size={20} />
+                                </div>
+                              )}
+
+                              {isCover && (
+                                <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 text-[10px] bg-indigo-600 text-white rounded-full">
+                                  封面
+                                </span>
+                              )}
+
+                              <div className="absolute top-1.5 right-1.5 flex gap-1.5">
+                                {!isCover && (
+                                  <button
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      const updated: GalleryItem = { ...selectedItem, coverImageId: imageId };
+                                      handleUpdateItem(updated);
+                                    }}
+                                    className="p-1.5 rounded-full bg-stone-900/60 text-white hover:bg-indigo-600 transition-colors"
+                                    title="设为封面"
+                                  >
+                                    <Star size={13} />
+                                  </button>
+                                )}
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setConfirm({
+                                      kind: 'deletePhoto',
+                                      itemId: selectedItem.id,
+                                      imageId,
+                                      index,
+                                    });
+                                  }}
+                                  className="p-1.5 rounded-full bg-stone-900/60 text-white hover:bg-red-500 transition-colors"
+                                  title="删除这张照片"
+                                >
+                                  <X size={13} />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                </div>
 
                 <h2 className="text-2xl font-bold text-stone-800 mb-2">{selectedItem.title}</h2>
                 <p className="text-stone-600 mb-4">{selectedItem.description}</p>
@@ -448,11 +750,28 @@ export default function Gallery() {
                 {selectedItem.story && (
                   <div className="bg-stone-50 rounded-xl p-4">
                     <h3 className="font-medium text-stone-800 mb-2">作品故事</h3>
-                    <div className="prose prose-sm max-w-none text-stone-600" dangerouslySetInnerHTML={{ __html: selectedItem.story }} />
+                    <div
+                      className="prose prose-sm max-w-none text-stone-600"
+                      dangerouslySetInnerHTML={{ __html: selectedItem.story }}
+                    />
                   </div>
                 )}
-                <div className="mt-4 border-t border-stone-100 pt-4">
-                  <ItemInteractions item={selectedItem} userName={userName} onUpdate={handleUpdateItem} variant="detail" />
+
+                <div className="mt-4 border-t border-stone-100 pt-4 flex items-center gap-3">
+                  <button
+                    onClick={startEdit}
+                    className="px-3 py-2 text-sm border border-stone-200 rounded-lg hover:bg-stone-50 flex items-center gap-1.5"
+                  >
+                    <Edit2 size={15} /> 编辑
+                  </button>
+                  <div className="flex-1">
+                    <ItemInteractions
+                      item={selectedItem}
+                      userName={userName}
+                      onUpdate={handleUpdateItem}
+                      variant="detail"
+                    />
+                  </div>
                 </div>
               </motion.div>
             </motion.div>
@@ -466,50 +785,98 @@ export default function Gallery() {
           onClose={() => setViewerOpen(false)}
         />
 
-        {/* 分类管理弹窗 */}
+        {/* ========== 分类管理 ========== */}
         <AnimatePresence>
           {showCategoryManager && (
             <motion.div
-              initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
               className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-              onClick={() => { setShowCategoryManager(false); setEditingCat(null); setNewCatName(''); }}
+              onClick={() => {
+                setShowCategoryManager(false);
+                setEditingCat(null);
+                setNewCatName('');
+              }}
             >
               <motion.div
-                initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.9 }}
+                initial={{ scale: 0.9 }}
+                animate={{ scale: 1 }}
+                exit={{ scale: 0.9 }}
                 className="bg-white rounded-2xl p-6 w-full max-w-md"
-                onClick={e => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-xl font-bold text-stone-800">管理分类标签</h2>
-                  <button onClick={() => { setShowCategoryManager(false); setEditingCat(null); setNewCatName(''); }} className="p-2 hover:bg-stone-100 rounded-lg"><X size={20} /></button>
+                  <button
+                    onClick={() => {
+                      setShowCategoryManager(false);
+                      setEditingCat(null);
+                      setNewCatName('');
+                    }}
+                    className="p-2 hover:bg-stone-100 rounded-lg"
+                  >
+                    <X size={20} />
+                  </button>
                 </div>
 
                 <div className="space-y-3 mb-4 max-h-64 overflow-y-auto">
-                  {categories.filter(c => c !== '全部').map(cat => (
-                    <div key={cat} className="flex items-center gap-2">
-                      {editingCat === cat ? (
-                        <>
-                          <input
-                            type="text"
-                            value={editCatName}
-                            onChange={e => setEditCatName(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') handleSaveEditCat(); if (e.key === 'Escape') setEditingCat(null); }}
-                            className="flex-1 px-3 py-2 border border-indigo-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
-                            autoFocus
-                          />
-                          <button onClick={handleSaveEditCat} className="p-1.5 text-green-600 hover:bg-green-50 rounded-lg" title="保存"><Edit2 size={16} /></button>
-                          <button onClick={() => setEditingCat(null)} className="p-1.5 text-stone-400 hover:bg-stone-100 rounded-lg"><X size={16} /></button>
-                        </>
-                      ) : (
-                        <>
-                          <span className="flex-1 px-3 py-2 bg-stone-50 rounded-lg text-sm text-stone-700">{cat}</span>
-                          <button onClick={() => handleStartEditCat(cat)} className="p-1.5 text-stone-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg" title="编辑"><Edit2 size={16} /></button>
-                          <button onClick={() => handleDeleteCat(cat)} className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg" title="删除"><Trash2 size={16} /></button>
-                        </>
-                      )}
-                    </div>
-                  ))}
-                  {categories.filter(c => c !== '全部').length === 0 && (
+                  {categories
+                    .filter((c) => c !== '全部')
+                    .map((cat) => (
+                      <div key={cat} className="flex items-center gap-2">
+                        {editingCat === cat ? (
+                          <>
+                            <input
+                              type="text"
+                              value={editCatName}
+                              onChange={(e) => setEditCatName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveEditCat();
+                                if (e.key === 'Escape') setEditingCat(null);
+                              }}
+                              className="flex-1 px-3 py-2 border border-indigo-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                              autoFocus
+                            />
+                            <button
+                              onClick={handleSaveEditCat}
+                              className="p-1.5 text-green-600 hover:bg-green-50 rounded-lg"
+                              title="保存"
+                            >
+                              <Edit2 size={16} />
+                            </button>
+                            <button onClick={() => setEditingCat(null)} className="p-1.5 text-stone-400 hover:bg-stone-100 rounded-lg">
+                              <X size={16} />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span className="flex-1 px-3 py-2 bg-stone-50 rounded-lg text-sm text-stone-700">{cat}</span>
+                            <button
+                              onClick={() => handleStartEditCat(cat)}
+                              className="p-1.5 text-stone-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                              title="编辑"
+                            >
+                              <Edit2 size={16} />
+                            </button>
+                            <button
+                              onClick={() =>
+                                setConfirm({
+                                  kind: 'deleteCategory',
+                                  category: cat,
+                                  count: items.filter((i) => i.category === cat).length,
+                                })
+                              }
+                              className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                              title="删除"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    ))}
+                  {categories.filter((c) => c !== '全部').length === 0 && (
                     <p className="text-sm text-stone-400 text-center py-4">暂无分类标签</p>
                   )}
                 </div>
@@ -518,8 +885,10 @@ export default function Gallery() {
                   <input
                     type="text"
                     value={newCatName}
-                    onChange={e => setNewCatName(e.target.value)}
-                    onKeyDown={e => { if (e.key === 'Enter') handleAddCategory(); }}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleAddCategory();
+                    }}
                     placeholder="输入新分类名称"
                     className="flex-1 px-4 py-2 border border-stone-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
                   />
@@ -535,6 +904,15 @@ export default function Gallery() {
             </motion.div>
           )}
         </AnimatePresence>
+
+        <ConfirmDialog
+          open={confirm !== null}
+          title={confirmCopy.title}
+          message={confirmCopy.message}
+          busy={confirmBusy}
+          onConfirm={runConfirm}
+          onCancel={() => setConfirm(null)}
+        />
       </div>
     </div>
   );

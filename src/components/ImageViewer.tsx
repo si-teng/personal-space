@@ -1,6 +1,9 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, ZoomIn, ZoomOut, RotateCcw, Download } from 'lucide-react';
+import { isTopModalLayer, popModalLayer, pushModalLayer } from '../utils/modalStack';
+
+const LAYER_ID = 'image-viewer';
 
 interface ImageViewerProps {
   images: string[];
@@ -26,12 +29,15 @@ export const ImageViewer: React.FC<ImageViewerProps> = ({
     if (isOpen) {
       setCurrentIndex(initialIndex);
       resetView();
+      pushModalLayer(LAYER_ID);
     }
+    return () => popModalLayer(LAYER_ID);
   }, [isOpen, initialIndex]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!isOpen) return;
+      // 只有预览层在最上面时才响应键盘：否则在确认框里按 Esc 会把预览和详情一起关掉
+      if (!isOpen || !isTopModalLayer(LAYER_ID)) return;
       switch (e.key) {
         case 'Escape':
           onClose();

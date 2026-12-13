@@ -23,6 +23,12 @@ export interface GalleryItem {
   title: string;
   description: string;
   imageUrls: string[];
+  /**
+   * 显式封面指向 imageUrls 中的某一项。
+   * 为空或指向已不存在的图片时，封面自动回落到 imageUrls[0]；
+   * 两者都取不到即表示这条记录没有任何照片。
+   */
+  coverImageId?: string;
   category: string;
   createdAt: string;
   story?: string;
@@ -81,6 +87,8 @@ export interface InventoryItem {
   id: string;
   name: string;
   imageUrls: string[];
+  /** 显式封面；为空时回落到 imageUrls[0] */
+  coverImageId?: string;
   purchaseDate: string;
   retireDate?: string;
   cost: number;

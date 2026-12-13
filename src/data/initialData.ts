@@ -2,7 +2,6 @@ import { UserProfile, Quote, GalleryItem, MoodEntry, MoodTemplate, InventoryItem
 
 export const initialProfile: UserProfile = {
   name: '林小语',
-  coverImage: 'https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=1200',
   signature: '在平凡的日子里，寻找不平凡的光芒',
   bio: '热爱阅读、摄影与文字记录。相信每一个瞬间都值得被珍藏，每一种情绪都值得被倾听。'
 };
@@ -37,7 +36,7 @@ export const initialGallery: GalleryItem[] = [
     id: '1',
     title: '春日午后',
     description: '阳光透过窗帘的缝隙，在书桌上投下斑驳的光影。',
-    imageUrl: 'https://images.unsplash.com/photo-1494438639946-1ebd1d20bf85?w=600',
+    imageUrls: ['https://images.unsplash.com/photo-1494438639946-1ebd1d20bf85?w=600'],
     category: '摄影',
     createdAt: '2024-01-20T16:00:00Z'
   },
@@ -45,7 +44,7 @@ export const initialGallery: GalleryItem[] = [
     id: '2',
     title: '咖啡时光',
     description: '一杯手冲咖啡，一本好书，便是周末最好的打开方式。',
-    imageUrl: 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=600',
+    imageUrls: ['https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=600'],
     category: '生活',
     createdAt: '2024-02-15T11:30:00Z'
   },
@@ -53,7 +52,7 @@ export const initialGallery: GalleryItem[] = [
     id: '3',
     title: '山间漫步',
     description: '远离城市的喧嚣，在山林间寻找内心的宁静。',
-    imageUrl: 'https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=600',
+    imageUrls: ['https://images.unsplash.com/photo-1441974231531-c6227db76b6e?w=600'],
     category: '旅行',
     createdAt: '2024-03-25T08:45:00Z'
   }
@@ -95,7 +94,7 @@ export const initialInventory: InventoryItem[] = [
   {
     id: '1',
     name: 'Kindle Paperwhite',
-    imageUrl: 'https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=400',
+    imageUrls: ['https://images.unsplash.com/photo-1544716278-ca5e3f4abd8c?w=400'],
     purchaseDate: '2023-06-15',
     cost: 998,
     category: '电子产品',
@@ -105,7 +104,7 @@ export const initialInventory: InventoryItem[] = [
   {
     id: '2',
     name: '手冲咖啡套装',
-    imageUrl: 'https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=400',
+    imageUrls: ['https://images.unsplash.com/photo-1495474472287-4d71bcdd2085?w=400'],
     purchaseDate: '2023-09-20',
     cost: 368,
     category: '生活用品',
@@ -115,7 +114,7 @@ export const initialInventory: InventoryItem[] = [
   {
     id: '3',
     name: '机械键盘',
-    imageUrl: 'https://images.unsplash.com/photo-1595225476474-87563907a212?w=400',
+    imageUrls: ['https://images.unsplash.com/photo-1595225476474-87563907a212?w=400'],
     purchaseDate: '2024-01-10',
     cost: 599,
     category: '电子产品',

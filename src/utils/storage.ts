@@ -227,7 +227,8 @@ export const storage = {
     }
   },
 
-  exportToCSV(data: Record<string, unknown>[]): string {
+  /** 导出 CSV：接受任意对象数组，字段取自第一条记录。 */
+  exportToCSV<T extends object>(data: T[]): string {
     if (data.length === 0) return '';
     const headers = Object.keys(data[0]);
     const csvContent = [
@@ -235,7 +236,7 @@ export const storage = {
       ...data.map((row) =>
         headers
           .map((h) => {
-            const val = row[h];
+            const val = (row as Record<string, unknown>)[h];
             if (val === null || val === undefined) return '';
             const str = String(val);
             if (str.includes(',') || str.includes('"') || str.includes('\n')) {

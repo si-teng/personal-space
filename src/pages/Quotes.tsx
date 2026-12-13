@@ -4,6 +4,7 @@ import { Plus, Search, Download, Upload, Trash2, Edit2, X, Settings, Filter } fr
 import { Quote } from '../types';
 import { storage } from '../utils/storage';
 import { STORAGE_KEYS } from '../types';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 
 export default function Quotes() {
   const [quotes, setQuotes] = useState<Quote[]>([]);
@@ -182,6 +183,22 @@ export default function Quotes() {
     saveQuotes(quotes.filter(q => q.id !== id));
   };
 
+  /** 删除前的二次确认：语录不可恢复，误触成本高 */
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: 'quote'; quote: Quote } | { kind: 'tag'; tag: string; count: number } | null
+  >(null);
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.kind === 'quote') {
+      handleDelete(pendingDelete.quote.id);
+      if (selectedQuote?.id === pendingDelete.quote.id) setSelectedQuote(null);
+    } else {
+      handleDeleteTag(pendingDelete.tag);
+    }
+    setPendingDelete(null);
+  };
+
   const openModal = (quote?: Quote) => {
     if (quote) {
       setEditingQuote(quote);
@@ -314,8 +331,15 @@ export default function Quotes() {
     if (activeTag === editingTag) setActiveTag(newName);
     setEditingTag(null);
   };
+  /**
+   * 删除标签。
+   * 旧实现只从自定义标签列表移除，引用该标签的语录仍带着这串字符串，
+   * 于是留下一个在筛选器里根本点不到的「幽灵标签」。这里同步从语录上摘掉。
+   */
   const handleDeleteTag = (tag: string) => {
     saveCustomTags(customTags.filter(t => t !== tag));
+    const updatedQuotes = quotes.map(q => ({ ...q, tags: (q.tags || []).filter(t => t !== tag) }));
+    saveQuotes(updatedQuotes);
     if (activeTag === tag) setActiveTag('全部');
   };
 
@@ -482,7 +506,7 @@ export default function Quotes() {
                         <button onClick={(e) => { e.stopPropagation(); openModal(quote); }} className="p-1 text-stone-400 hover:text-indigo-600 hover:bg-white rounded-md transition-colors">
                           <Edit2 size={12} />
                         </button>
-                        <button onClick={(e) => { e.stopPropagation(); handleDelete(quote.id); if (selectedQuote?.id === quote.id) setSelectedQuote(null); }} className="p-1 text-stone-400 hover:text-red-600 hover:bg-white rounded-md transition-colors">
+                        <button onClick={(e) => { e.stopPropagation(); setPendingDelete({ kind: 'quote', quote }); }} className="p-1 text-stone-400 hover:text-red-600 hover:bg-white rounded-md transition-colors">
                           <Trash2 size={12} />
                         </button>
                       </div>
@@ -579,7 +603,7 @@ export default function Quotes() {
                         ))}
                       </select>
                       <button onClick={() => handleStartEditTag(tag)} className="p-1.5 text-stone-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"><Edit2 size={16} /></button>
-                      <button onClick={() => handleDeleteTag(tag)} className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg"><Trash2 size={16} /></button>
+                      <button onClick={() => setPendingDelete({ kind: 'tag', tag, count: quotes.filter(q => q.tags.includes(tag)).length })} className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg" title="删除标签"><Trash2 size={16} /></button>
                     </>
                   )}
                 </div>
@@ -653,6 +677,28 @@ export default function Quotes() {
           </motion.div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title={
+          pendingDelete?.kind === 'quote'
+            ? '删除这条语录？'
+            : pendingDelete?.kind === 'tag'
+            ? `删除标签「${pendingDelete.tag}」？`
+            : ''
+        }
+        message={
+          pendingDelete?.kind === 'quote'
+            ? '删除后无法恢复。'
+            : pendingDelete?.kind === 'tag'
+            ? pendingDelete.count > 0
+              ? `有 ${pendingDelete.count} 条语录使用了这个标签，删除标签不会删除语录，只会移除它们的该标签标记。`
+              : '该标签下没有语录。'
+            : undefined
+        }
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDelete(null)}
+      />
     </div>
   );
 }

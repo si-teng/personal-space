@@ -12,6 +12,7 @@ import { format } from 'date-fns';
 import { MoodEntry, MoodTemplate, CustomMood, STORAGE_KEYS } from '../types';
 import { storage } from '../utils/storage';
 import CustomMoodManager from '../components/CustomMoodManager';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 
 const DEFAULT_MOODS: CustomMood[] = [
   { id: 'happy', name: '开心', icon: '😊', color: '#f59e0b', isDefault: true },
@@ -119,6 +120,17 @@ export default function MoodLog() {
     setShowEditor(false); resetEditor(); setEditorKey(k => k + 1);
   };
   const handleDelete = (id: string) => { saveEntries(entries.filter(e => e.id !== id)); if (selectedEntry?.id === id) setSelectedEntry(null); };
+
+  /** 日志与模板的删除都不可恢复，统一走二次确认 */
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: 'entry'; id: string } | { kind: 'template'; id: string; name: string } | null
+  >(null);
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.kind === 'entry') handleDelete(pendingDelete.id);
+    else handleDeleteTemplate(pendingDelete.id);
+    setPendingDelete(null);
+  };
   const handleEdit = (entry: MoodEntry) => { setEditingEntry(entry); setSelectedMood(entry.mood); setSelectedTemplate(entry.templateId || ''); setEditorKey(k => k + 1); setShowEditor(true); };
   const handleNew = () => { setEditorKey(k => k + 1); resetEditor(); setShowEditor(true); };
   const handleCancelEdit = () => { setShowEditor(false); resetEditor(); setEditorKey(k => k + 1); };
@@ -284,7 +296,7 @@ export default function MoodLog() {
                         </div>
                         <div className="flex gap-1">
                           <button onClick={() => handleEdit(selectedEntry)} className="p-1.5 text-stone-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"><Edit3 size={14} /></button>
-                          <button onClick={() => handleDelete(selectedEntry.id)} className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg"><Trash2 size={14} /></button>
+                          <button onClick={() => setPendingDelete({ kind: 'entry', id: selectedEntry.id })} className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg" title="删除这条日志"><Trash2 size={14} /></button>
                         </div>
                       </div>
                       <p className="text-[11px] text-stone-400 mb-3">
@@ -331,7 +343,7 @@ export default function MoodLog() {
                         <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden mb-3 border border-stone-100 rounded-xl p-3 bg-stone-50">
                           <div className="space-y-2 mb-3">
                             {templates.map(t => (
-                              <div key={t.id} className="flex items-center justify-between text-xs"><span className="font-medium text-stone-600">{t.name}</span>{!t.isDefault && <button type="button" onClick={() => handleDeleteTemplate(t.id)} className="text-stone-400 hover:text-red-500"><Trash2 size={12} /></button>}</div>
+                              <div key={t.id} className="flex items-center justify-between text-xs"><span className="font-medium text-stone-600">{t.name}</span>{!t.isDefault && <button type="button" onClick={() => setPendingDelete({ kind: 'template', id: t.id, name: t.name })} className="text-stone-400 hover:text-red-500" title="删除模板"><Trash2 size={12} /></button>}</div>
                             ))}
                           </div>
                           <input type="text" value={newTemplateName} onChange={e => setNewTemplateName(e.target.value)} placeholder="新模板名称" className="w-full px-3 py-1.5 border rounded-lg text-xs mb-2" />
@@ -381,6 +393,26 @@ export default function MoodLog() {
             </div>
           </div>
         )}
+
+        <ConfirmDialog
+          open={pendingDelete !== null}
+          title={
+            pendingDelete?.kind === 'entry'
+              ? '删除这条日志？'
+              : pendingDelete?.kind === 'template'
+              ? `删除模板「${pendingDelete.name}」？`
+              : ''
+          }
+          message={
+            pendingDelete?.kind === 'entry'
+              ? '日志正文与心情记录会被删除，无法恢复。'
+              : pendingDelete?.kind === 'template'
+              ? '只删除模板本身，已用该模板写完的日志不受影响。'
+              : undefined
+          }
+          onConfirm={confirmDelete}
+          onCancel={() => setPendingDelete(null)}
+        />
       </div>
     </div>
   );

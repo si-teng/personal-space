@@ -8,6 +8,8 @@ import type { UserProfile, Quote as QuoteType, GalleryItem } from '../types';
 import { STORAGE_KEYS } from '../types';
 import { ImageViewer } from '../components/ImageViewer';
 import ItemInteractions from '../components/ItemInteractions';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import { deleteMediaQuietly } from '../utils/media';
 
 const modules = [
   { id: 'quotes', name: '语录', icon: Quote, path: '/quotes', color: 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100' },
@@ -49,6 +51,7 @@ export default function Home() {
   const [viewerImages, setViewerImages] = useState<string[]>([]);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [detailItem, setDetailItem] = useState<GalleryItem | null>(null);
+  const [confirmCoverReset, setConfirmCoverReset] = useState(false);
 
   useEffect(() => {
     const saved = storage.get<UserProfile>('personal_space_profile');
@@ -230,13 +233,7 @@ export default function Home() {
                       className="w-full px-3 py-2 text-left text-xs text-stone-600 hover:bg-stone-50 transition-colors flex items-center gap-2">
                       <Camera size={13} /> 更换封面
                     </button>
-                    <button onClick={() => {
-                      if (profile.coverPath) {
-                        try { imageManager.deleteImage(profile.coverPath); } catch(e) {}
-                      }
-                      saveProfile({ ...profile, coverPath: '' });
-                      setCoverUrl('');
-                    }}
+                    <button onClick={() => setConfirmCoverReset(true)}
                       className="w-full px-3 py-2 text-left text-xs text-stone-600 hover:bg-stone-50 transition-colors flex items-center gap-2">
                       <X size={13} /> 还原封面
                     </button>
@@ -342,6 +339,22 @@ export default function Home() {
 
       {/* ========== 图片查看器 ========== */}
       <ImageViewer images={viewerImages} initialIndex={viewerIndex} isOpen={viewerOpen} onClose={() => setViewerOpen(false)} />
+
+      <ConfirmDialog
+        open={confirmCoverReset}
+        title="还原默认封面？"
+        message="当前封面图会被永久删除，背景将变回默认渐变。"
+        confirmText="还原"
+        onConfirm={async () => {
+          setConfirmCoverReset(false);
+          const old = profile.coverPath;
+          saveProfile({ ...profile, coverPath: '' });
+          setCoverUrl('');
+          // 先更新界面再删文件；删除失败只是留下一个孤儿文件，不影响功能
+          await deleteMediaQuietly(old);
+        }}
+        onCancel={() => setConfirmCoverReset(false)}
+      />
 
       {/* ========== 作品详情弹窗 ========== */}
       {detailItem && (
