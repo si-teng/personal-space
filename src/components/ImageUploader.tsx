@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion';
 import { Upload, X, Loader2, Star, AlertCircle, ImageOff } from 'lucide-react';
 import { imageManager } from '../utils/imageManager';
-import { coverAfterRemoval } from '../utils/media';
+import { coverAfterRemoval, newMediaId } from '../utils/media';
 
 interface ImageUploaderProps {
   images: string[];
@@ -21,6 +21,16 @@ interface ImageUploaderProps {
   emptyHint?: string;
   /** 只读模式（例如详情页展示）不渲染上传与删除 */
   readOnly?: boolean;
+  /**
+   * 上传时就使用的文件 ID 前缀，必须与所属业务一致（gallery / inventory / manual）。
+   *
+   * 这样照片一落地就是最终文件名，保存时只需写元数据，不必再「下载 → 重新压缩 →
+   * 重新上传 → 删旧文件」。上一版上传用 img_ 前缀、保存时改名，一张 600KB 的照片
+   * 要白跑三趟网络，多图时保存耗时以十秒计，用户只能看到按钮毫无反应。
+   */
+  uploadPrefix?: string;
+  /** 上传状态回调：父组件据此禁用保存按钮，避免上传未完成就提交 */
+  onUploadingChange?: (uploading: boolean) => void;
 }
 
 /**
@@ -46,6 +56,8 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   emptyLabel = '还没有照片',
   emptyHint = '点击选择，或直接把图片拖进来',
   readOnly = false,
+  uploadPrefix = 'img',
+  onUploadingChange,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -128,6 +140,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       }
 
       setUploading(true);
+      onUploadingChange?.(true);
       setUploadProgress({ done: 0, total: candidates.length });
 
       const added: string[] = [];
@@ -136,7 +149,10 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       for (let i = 0; i < candidates.length; i++) {
         const file = candidates[i];
         try {
-          const id = await imageManager.saveImage(file, 'img', undefined, { maxWidth, maxHeight });
+          const id = await imageManager.saveImage(file, uploadPrefix, newMediaId(uploadPrefix), {
+            maxWidth,
+            maxHeight,
+          });
           added.push(id);
           onUploaded?.(id);
         } catch (error) {
@@ -156,9 +172,10 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       }
 
       setUploading(false);
+      onUploadingChange?.(false);
       setUploadProgress({ done: 0, total: 0 });
     },
-    [images, maxImages, maxWidth, maxHeight, onChange, onUploaded, readOnly, showNotice]
+    [images, maxImages, maxWidth, maxHeight, onChange, onUploaded, readOnly, showNotice, uploadPrefix, onUploadingChange]
   );
 
   const handleDrop = useCallback(

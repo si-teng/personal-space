@@ -11,6 +11,7 @@ import { toLocalPhone } from './cloud/passwordReset';
 import { dataExporter } from './utils/dataExporter';
 import { dataImporter } from './utils/dataImporter';
 import { storage } from './utils/storage';
+import { StorageCleaner } from './components/StorageCleaner';
 import QuotesPage from './pages/Quotes';
 import GalleryPage from './pages/Gallery';
 import MoodPage from './pages/MoodLog';
@@ -128,13 +129,16 @@ function Navigation() {
             <button className="p-2 rounded-lg text-stone-400 hover:text-stone-600 hover:bg-stone-100 transition-colors" title="数据管理">
               <Download size={18} />
             </button>
-            <div className="absolute right-0 top-full mt-1 w-32 bg-white rounded-lg shadow-lg border border-stone-100 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-20">
+            <div className="absolute right-0 top-full mt-1 w-40 bg-white rounded-lg shadow-lg border border-stone-100 opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all z-20">
               <button onClick={() => handleExport('full')} disabled={importing} className="w-full px-4 py-2 text-left text-sm text-stone-600 hover:bg-stone-50 first:rounded-t-lg disabled:opacity-50">导出完整包</button>
               <button onClick={() => handleExport('data-only')} disabled={importing} className="w-full px-4 py-2 text-left text-sm text-stone-600 hover:bg-stone-50 disabled:opacity-50">导出数据</button>
-              <label className="w-full px-4 py-2 text-left text-sm text-stone-600 hover:bg-stone-50 cursor-pointer last:rounded-b-lg block">
+              <label className="w-full px-4 py-2 text-left text-sm text-stone-600 hover:bg-stone-50 cursor-pointer block">
                 <input type="file" accept=".json,.zip" onChange={handleImport} disabled={importing} className="hidden" />
                 {importing ? '导入中...' : '导入数据'}
               </label>
+              <div className="border-t border-stone-100 py-1">
+                <StorageCleaner />
+              </div>
             </div>
           </div>
 

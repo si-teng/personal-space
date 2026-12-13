@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Search, Package, Calendar, DollarSign, FileText, Trash2, Edit2, Download, X, Image as ImageIcon, Link as LinkIcon, Loader2, Archive, Filter, Settings, Star } from 'lucide-react';
+import { Plus, Search, Package, Calendar, DollarSign, FileText, Trash2, Edit2, Download, X, Image as ImageIcon, Link as LinkIcon, Loader2, Archive, Filter, Settings, Star, AlertCircle } from 'lucide-react';
 import { InventoryItem } from '../types';
 import { storage } from '../utils/storage';
 import { STORAGE_KEYS } from '../types';
@@ -85,6 +85,12 @@ export default function Inventory() {
     | null
   >(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  /** 保存流程状态：按钮显式反馈 + 提交锁，避免连点造成并发写入与重复上传 */
+  const [saving, setSaving] = useState(false);
+  const [saveStage, setSaveStage] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const savingRef = useRef(false);
   /**
    * 本次编辑会话内新上传、尚未提交的文件。
    * 取消编辑时要删掉，否则它们会永久留在云存储里成为孤儿（旧实现有这个问题）。
@@ -199,90 +205,104 @@ export default function Inventory() {
    */
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim()) return;
+    if (savingRef.current) return;
+    if (uploading) {
+      setSaveError('照片还在上传，请稍候再保存');
+      return;
+    }
+    if (!formData.name.trim()) {
+      setSaveError('请填写物品名称');
+      return;
+    }
+    setSaveError('');
 
-    const itemId = editingItem?.id || newMediaId('item');
-    const sourceIds = dedupeIds(formData.imageIds);
-    const idMap = new Map<string, string>();
-    const finalImageIds: string[] = [];
+    savingRef.current = true;
+    setSaving(true);
 
-    for (const oldId of sourceIds) {
-      if (oldId.startsWith('inventory_')) {
-        finalImageIds.push(oldId);
-        continue;
-      }
-      const newId = newMediaId(`inventory_${itemId}`);
-      try {
-        const record = await imageManager.getImage(oldId);
-        if (!record) {
+    try {
+      const itemId = editingItem?.id || newMediaId('item');
+      const sourceIds = dedupeIds(formData.imageIds);
+      const finalImageIds: string[] = [];
+      const idMap = new Map<string, string>();
+      // 常规路径零网络请求：上传即按 inventory_ 命名，保存只写元数据
+      const legacyCount = sourceIds.filter((id) => !id.startsWith('inventory_')).length;
+      let legacyDone = 0;
+
+      for (const oldId of sourceIds) {
+        if (oldId.startsWith('inventory_')) {
           finalImageIds.push(oldId);
           continue;
         }
-        const file = new File([record.data], `${newId}.jpg`, { type: record.type || 'image/jpeg' });
-        await imageManager.saveImage(file, 'inventory', newId, { maxWidth: 1200, maxHeight: 1200 });
-        await deleteMediaQuietly(oldId);
-        idMap.set(oldId, newId);
-        finalImageIds.push(newId);
-      } catch (error) {
-        console.error('[Inventory] 图片转存失败', oldId, error);
-        finalImageIds.push(oldId);
-      }
-    }
-
-    // 说明书图：仅在图片模式下保留；链接模式视为用户放弃了这张图
-    let finalManualImageId = manualType === 'image' ? formData.manualImageId : '';
-    if (finalManualImageId && !finalManualImageId.startsWith('manual_')) {
-      const newManualId = newMediaId(`manual_${itemId}`);
-      try {
-        const record = await imageManager.getImage(finalManualImageId);
-        if (record) {
-          const file = new File([record.data], `${newManualId}.jpg`, { type: record.type || 'image/jpeg' });
-          await imageManager.saveImage(file, 'manual', newManualId, { maxWidth: 1200, maxHeight: 1200 });
-          await deleteMediaQuietly(finalManualImageId);
-          finalManualImageId = newManualId;
+        if (legacyCount > 0) setSaveStage(`正在整理照片 ${legacyDone}/${legacyCount}`);
+        try {
+          const record = await imageManager.getImage(oldId);
+          if (!record) {
+            finalImageIds.push(oldId);
+          } else {
+            const newId = newMediaId(`inventory_${itemId}`);
+            const file = new File([record.data], `${newId}.jpg`, { type: record.type || 'image/jpeg' });
+            await imageManager.saveImage(file, 'inventory', newId, { maxWidth: 1200, maxHeight: 1200 });
+            idMap.set(oldId, newId);
+            finalImageIds.push(newId);
+            await deleteMediaQuietly(oldId);
+          }
+        } catch (error) {
+          console.error('[Inventory] 图片转存失败', oldId, error);
+          finalImageIds.push(oldId);
         }
-      } catch (error) {
-        console.error('[Inventory] 说明书图转存失败', error);
-      }
-    }
-
-    const mappedCover = (formData.coverId && idMap.get(formData.coverId)) || formData.coverId;
-    const coverId = resolveCoverId(finalImageIds, mappedCover) ?? undefined;
-
-    const newItem: InventoryItem = {
-      id: itemId,
-      name: formData.name.trim(),
-      category: formData.category,
-      purchaseDate: formData.purchaseDate,
-      retireDate: formData.retireDate || undefined,
-      cost: parseFloat(formData.cost) || 0,
-      costViewMode: formData.costViewMode,
-      notes: formData.notes,
-      manualUrl: manualType === 'link' ? formData.manualUrl : undefined,
-      manualImageId: finalManualImageId || undefined,
-      imageUrls: finalImageIds,
-      coverImageId: coverId,
-      createdAt: editingItem?.createdAt || new Date().toISOString()
-    };
-
-    if (editingItem) {
-      const removedImages = (editingItem.imageUrls || []).filter((id) => !finalImageIds.includes(id));
-      if (removedImages.length > 0) await deleteMediaBatchQuietly(removedImages);
-
-      if (editingItem.manualImageId && editingItem.manualImageId !== finalManualImageId) {
-        await deleteMediaQuietly(editingItem.manualImageId);
+        legacyDone += 1;
+        setSaveStage(`正在整理照片 ${legacyDone}/${legacyCount}`);
       }
 
-      saveItems(items.map((i) => (i.id === editingItem.id ? newItem : i)));
-    } else {
-      saveItems([...items, newItem]);
-    }
+      // 说明书图：仅在图片模式下保留；上传时就已按 manual_ 命名，无需改名
+      const finalManualImageId = manualType === 'image' ? formData.manualImageId : '';
 
-    // 未提交的临时图已在上面转存并删除原文件，清空记录避免误清
-    sessionUploads.current = [];
-    droppedManualId.current = null;
-    setShowModal(false);
-    resetForm();
+      const mappedCover = (formData.coverId && idMap.get(formData.coverId)) || formData.coverId;
+      const coverId = resolveCoverId(finalImageIds, mappedCover) ?? undefined;
+
+      const newItem: InventoryItem = {
+        id: itemId,
+        name: formData.name.trim(),
+        category: formData.category,
+        purchaseDate: formData.purchaseDate,
+        retireDate: formData.retireDate || undefined,
+        cost: parseFloat(formData.cost) || 0,
+        costViewMode: formData.costViewMode,
+        notes: formData.notes,
+        manualUrl: manualType === 'link' ? formData.manualUrl : undefined,
+        manualImageId: finalManualImageId || undefined,
+        imageUrls: finalImageIds,
+        coverImageId: coverId,
+        createdAt: editingItem?.createdAt || new Date().toISOString()
+      };
+
+      const removedImages = editingItem
+        ? (editingItem.imageUrls || []).filter((id) => !finalImageIds.includes(id))
+        : [];
+      const removedManual =
+        editingItem?.manualImageId && editingItem.manualImageId !== finalManualImageId
+          ? editingItem.manualImageId
+          : null;
+
+      saveItems(editingItem ? items.map((i) => (i.id === editingItem.id ? newItem : i)) : [...items, newItem]);
+
+      sessionUploads.current = [];
+      droppedManualId.current = null;
+      void storage.flush();
+      setShowModal(false);
+      resetForm();
+
+      // 界面先关闭，文件清理放到后台；失败只留孤儿文件，不影响数据正确性
+      if (removedImages.length > 0) void deleteMediaBatchQuietly(removedImages);
+      if (removedManual) void deleteMediaQuietly(removedManual);
+    } catch (error) {
+      console.error('[Inventory] 保存失败', error);
+      setSaveError(error instanceof Error ? error.message : '保存失败，请重试');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+      setSaveStage('');
+    }
   };
 
   /** 删除整条台账（调用点已加二次确认） */
@@ -378,6 +398,8 @@ export default function Inventory() {
   const cancelForm = () => {
     discardSessionUploads();
     droppedManualId.current = null;
+    setSaveError('');
+    setSaveStage('');
     setShowModal(false);
     resetForm();
   };
@@ -400,12 +422,16 @@ export default function Inventory() {
       coverId: resolveCoverId(item.imageUrls, item.coverImageId) || ''
     });
     setManualType(item.manualImageId ? 'image' : 'link');
+    setSaveError('');
+    setSaveStage('');
     setShowModal(true);
   };
 
   const openAdd = () => {
     resetForm();
     sessionUploads.current = [];
+    setSaveError('');
+    setSaveStage('');
     setShowModal(true);
   };
 
@@ -800,6 +826,8 @@ export default function Inventory() {
                       coverId={formData.coverId}
                       onCoverChange={(id) => setFormData(prev => ({ ...prev, coverId: id }))}
                       onUploaded={(id) => sessionUploads.current.push(id)}
+                      onUploadingChange={setUploading}
+                      uploadPrefix="inventory"
                       maxImages={5}
                       maxWidth={1200}
                       maxHeight={1200}
@@ -909,9 +937,39 @@ export default function Inventory() {
                     )}
                   </div>
 
+                  {(saveError || saveStage) && (
+                    <div
+                      className={`flex items-start gap-2 px-3 py-2 rounded-lg text-xs ${
+                        saveError ? 'bg-red-50 text-red-600' : 'bg-indigo-50 text-indigo-600'
+                      }`}
+                    >
+                      {saveError ? (
+                        <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                      ) : (
+                        <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />
+                      )}
+                      <span className="flex-1">{saveError || saveStage}</span>
+                    </div>
+                  )}
+
                   <div className="flex gap-3 pt-4">
-                    <button type="button" onClick={cancelForm} className="flex-1 py-3 border border-stone-200 rounded-xl hover:bg-stone-50 transition-colors">取消</button>
-                    <button type="submit" className="flex-1 py-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-colors">保存</button>
+                    <button type="button" onClick={cancelForm} disabled={saving} className="flex-1 py-3 border border-stone-200 rounded-xl hover:bg-stone-50 transition-colors disabled:opacity-50">取消</button>
+                    <button
+                      type="submit"
+                      disabled={saving || uploading}
+                      className="flex-1 py-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
+                    >
+                      {saving ? (
+                        <>
+                          <Loader2 size={16} className="animate-spin" />
+                          {saveStage ? '整理中…' : '保存中…'}
+                        </>
+                      ) : uploading ? (
+                        '照片上传中…'
+                      ) : (
+                        '保存'
+                      )}
+                    </button>
                   </div>
                 </form>
               </motion.div>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, X, Filter, Edit2, Trash2, Settings, Star, ImageOff, Layers } from 'lucide-react';
+import { Plus, X, Filter, Edit2, Trash2, Settings, Star, ImageOff, Layers, Loader2, AlertCircle } from 'lucide-react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
@@ -50,8 +50,15 @@ export default function Gallery() {
   const [viewerIndex, setViewerIndex] = useState(0);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
   const [formError, setFormError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveStage, setSaveStage] = useState('');
+  const [uploading, setUploading] = useState(false);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+
+  /** 提交锁：防止连点保存触发并发写入，导致记录互相覆盖、云存储堆出重复文件 */
+  const savingRef = useRef(false);
 
   /** 本次编辑会话内新上传、尚未提交的图片，取消时需要清理，否则会成为云存储里的孤儿文件 */
   const sessionUploads = useRef<string[]>([]);
@@ -138,75 +145,105 @@ export default function Gallery() {
 
   /**
    * 保存作品。
-   * 与旧实现的三点差异：
-   * - 允许 0 张照片（只有标题与文字的作品是合法的），此前空数组会被静默拦下，用户点保存毫无反应；
-   * - 临时文件改名为唯一 ID，不再用数组下标 `${itemId}_${i}`，避免删掉中间一张后再添加时
-   *   新图与旧图重名、把旧图覆盖掉；
-   * - 封面按显式字段记录，并在图片移除后自动回落。
+   *
+   * 关键约束（上一版在这里出过严重问题）：
+   * - 上传阶段已使用 gallery_ 前缀命名，保存时**不再重复下载与上传**，只写元数据，
+   *   因此点击保存是毫秒级完成、弹窗立即关闭。旧版对每张新图执行「下载 → 再压缩 →
+   *   再上传 → 删旧文件」，多图时耗时十几秒且没有任何提示，用户以为按钮失效而反复点击，
+   *   每次点击又各跑一遍全流程，云端因此堆出上百个重复文件、记录里也残留了指向已删文件的引用。
+   * - 用 savingRef 上锁，禁止重复提交与并发写入。
+   * - 任何异常都显示在弹窗内并保持弹窗打开，不再静默失败。
    */
   const handleSubmit = async () => {
+    if (savingRef.current) return;
+    if (uploading) {
+      setSaveError('照片还在上传，请稍候再保存');
+      return;
+    }
+
     const title = formData.title.trim();
     if (!title) {
       setFormError('请填写作品标题');
       return;
     }
     setFormError('');
+    setSaveError('');
 
-    const itemId = selectedItem?.id || newMediaId('item');
-    const sourceIds = dedupeIds(formData.imageIds);
+    savingRef.current = true;
+    setSaving(true);
 
-    const idMap = new Map<string, string>();
-    const finalIds: string[] = [];
-    for (const oldId of sourceIds) {
-      if (oldId.startsWith('gallery_')) {
-        finalIds.push(oldId);
-        continue;
-      }
-      const newId = newMediaId(`gallery_${itemId}`);
-      try {
-        const record = await imageManager.getImage(oldId);
-        if (!record) {
-          // 读不到原文件时保留原引用，宁可显示占位也不要把这张图从记录里抹掉
+    try {
+      const itemId = selectedItem?.id || newMediaId('item');
+      const sourceIds = dedupeIds(formData.imageIds);
+      const finalIds: string[] = [];
+      const idMap = new Map<string, string>();
+      // 常规路径没有任何 await：上传阶段已按 gallery_ 命名，这里只做顺序整理
+      const legacyCount = sourceIds.filter((id) => !id.startsWith('gallery_')).length;
+      let legacyDone = 0;
+
+      for (const oldId of sourceIds) {
+        if (oldId.startsWith('gallery_')) {
           finalIds.push(oldId);
           continue;
         }
-        const file = new File([record.data], `${newId}.jpg`, { type: record.type || 'image/jpeg' });
-        await imageManager.saveImage(file, 'gallery', newId);
-        await deleteMediaQuietly(oldId);
-        idMap.set(oldId, newId);
-        finalIds.push(newId);
-      } catch (error) {
-        console.error('[Gallery] 图片转存失败', oldId, error);
-        finalIds.push(oldId);
+        // 兼容路径：仅历史数据（img_ / 旧导入）需要改名，数量极少
+        if (legacyCount > 0) setSaveStage(`正在整理照片 ${legacyDone}/${legacyCount}`);
+        try {
+          const record = await imageManager.getImage(oldId);
+          if (!record) {
+            finalIds.push(oldId);
+          } else {
+            const newId = newMediaId(`gallery_${itemId}`);
+            const file = new File([record.data], `${newId}.jpg`, { type: record.type || 'image/jpeg' });
+            await imageManager.saveImage(file, 'gallery', newId);
+            idMap.set(oldId, newId);
+            finalIds.push(newId);
+            await deleteMediaQuietly(oldId);
+          }
+        } catch (error) {
+          console.error('[Gallery] 图片转存失败', oldId, error);
+          finalIds.push(oldId);
+        }
+        legacyDone += 1;
+        setSaveStage(`正在整理照片 ${legacyDone}/${legacyCount}`);
       }
+
+      const mappedCover = (formData.coverId && idMap.get(formData.coverId)) || formData.coverId;
+      const coverId = resolveCoverId(finalIds, mappedCover) ?? undefined;
+
+      const newItem: GalleryItem = {
+        id: itemId,
+        title,
+        description: formData.description,
+        imageUrls: finalIds,
+        coverImageId: coverId,
+        category: formData.category,
+        story: storyEditor?.getHTML() || '',
+        createdAt: selectedItem?.createdAt || new Date().toISOString(),
+        likes: selectedItem?.likes,
+        comments: selectedItem?.comments,
+      };
+
+      const removed = selectedItem
+        ? (selectedItem.imageUrls || []).filter((id) => !finalIds.includes(id))
+        : [];
+
+      persistItems(selectedItem ? items.map((i) => (i.id === selectedItem.id ? newItem : i)) : [...items, newItem]);
+
+      sessionUploads.current = [];
+      // 立即提交，避免用户在 300ms 防抖窗口内刷新导致这次修改丢失
+      void storage.flush();
+      // 先关窗、再清理文件：界面不必等网络，清理失败也只留下孤儿文件，不影响数据正确性
+      closeModal();
+      if (removed.length > 0) void deleteMediaBatchQuietly(removed);
+    } catch (error) {
+      console.error('[Gallery] 保存失败', error);
+      setSaveError(error instanceof Error ? error.message : '保存失败，请重试');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+      setSaveStage('');
     }
-
-    const mappedCover = (formData.coverId && idMap.get(formData.coverId)) || formData.coverId;
-    const coverId = resolveCoverId(finalIds, mappedCover) ?? undefined;
-
-    const newItem: GalleryItem = {
-      id: itemId,
-      title,
-      description: formData.description,
-      imageUrls: finalIds,
-      coverImageId: coverId,
-      category: formData.category,
-      story: storyEditor?.getHTML() || '',
-      createdAt: selectedItem?.createdAt || new Date().toISOString(),
-      likes: selectedItem?.likes,
-      comments: selectedItem?.comments,
-    };
-
-    if (selectedItem) {
-      const removed = (selectedItem.imageUrls || []).filter((id) => !finalIds.includes(id));
-      if (removed.length > 0) await deleteMediaBatchQuietly(removed);
-      persistItems(items.map((i) => (i.id === selectedItem.id ? newItem : i)));
-    } else {
-      persistItems([...items, newItem]);
-    }
-
-    sessionUploads.current = [];
-    closeModal();
   };
 
   const deleteItem = async (id: string) => {
@@ -271,6 +308,8 @@ export default function Gallery() {
     storyEditor?.commands.setContent(item.story || '');
     setIsEditing(false);
     setFormError('');
+    setSaveError('');
+    setSaveStage('');
     setShowDetailModal(true);
   };
 
@@ -281,6 +320,8 @@ export default function Gallery() {
     storyEditor?.commands.setContent('');
     setIsEditing(true);
     setFormError('');
+    setSaveError('');
+    setSaveStage('');
     setShowAddModal(true);
   };
 
@@ -297,6 +338,8 @@ export default function Gallery() {
     });
     storyEditor?.commands.setContent(selectedItem.story || '');
     setFormError('');
+    setSaveError('');
+    setSaveStage('');
     setIsEditing(true);
   };
 
@@ -320,6 +363,8 @@ export default function Gallery() {
     setSelectedItem(null);
     setIsEditing(false);
     setFormError('');
+    setSaveError('');
+    setSaveStage('');
   };
 
   const saveCategories = (newCategories: string[]) => {
@@ -534,6 +579,8 @@ export default function Gallery() {
                       coverId={formData.coverId}
                       onCoverChange={(id) => setFormData((prev) => ({ ...prev, coverId: id }))}
                       onUploaded={(id) => sessionUploads.current.push(id)}
+                      onUploadingChange={setUploading}
+                      uploadPrefix="gallery"
                       maxImages={10}
                       emptyLabel="还没有作品照片"
                     />
@@ -582,18 +629,40 @@ export default function Gallery() {
                   </div>
                 </div>
 
+                {(saveError || saveStage) && (
+                  <div
+                    className={`mt-4 flex items-start gap-2 px-3 py-2 rounded-lg text-xs ${
+                      saveError ? 'bg-red-50 text-red-600' : 'bg-indigo-50 text-indigo-600'
+                    }`}
+                  >
+                    {saveError ? <AlertCircle size={14} className="mt-0.5 shrink-0" /> : <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />}
+                    <span className="flex-1">{saveError || saveStage}</span>
+                  </div>
+                )}
+
                 <div className="flex gap-3 mt-6">
                   <button
                     onClick={() => closeModal({ discardUploads: true })}
-                    className="flex-1 py-2 border border-stone-200 rounded-lg hover:bg-stone-50"
+                    disabled={saving}
+                    className="flex-1 py-2 border border-stone-200 rounded-lg hover:bg-stone-50 disabled:opacity-50"
                   >
                     取消
                   </button>
                   <button
                     onClick={handleSubmit}
-                    className="flex-1 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700"
+                    disabled={saving || uploading}
+                    className="flex-1 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
                   >
-                    保存
+                    {saving ? (
+                      <>
+                        <Loader2 size={15} className="animate-spin" />
+                        {saveStage ? '整理中…' : '保存中…'}
+                      </>
+                    ) : uploading ? (
+                      '照片上传中…'
+                    ) : (
+                      '保存'
+                    )}
                   </button>
                 </div>
               </motion.div>
