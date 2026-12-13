@@ -56,6 +56,8 @@ export default function Inventory() {
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
   const [manualType, setManualType] = useState<'link' | 'image'>('link');
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
+  /** 缩略图地址：卡片与网格使用，原图地址保留给大图查看 */
+  const [displayUrls, setDisplayUrls] = useState<Record<string, string>>({});
   const [manualImageUrl, setManualImageUrl] = useState<string>('');
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
@@ -118,15 +120,29 @@ export default function Inventory() {
         if (item.manualImageId) allImageIds.add(item.manualImageId);
       });
 
-      const urls: Record<string, string> = {};
-      for (const imageId of allImageIds) {
-        try {
-          urls[imageId] = (await imageManager.getImageUrl(imageId)) ?? '';
-        } catch {
-          urls[imageId] = '';
-        }
-      }
-      setImageUrls(urls);
+      // 并发签发，原来是逐张 await 的串行循环：N 张图就是 N 次往返，列表越满首屏越慢
+      const entries = await Promise.all(
+        Array.from(allImageIds).map(async (imageId) => {
+          try {
+            const [full, display] = await Promise.all([
+              imageManager.getImageUrl(imageId),
+              imageManager.getDisplayUrl(imageId),
+            ]);
+            return [imageId, full || '', display || full || ''] as const;
+          } catch {
+            return [imageId, '', ''] as const;
+          }
+        })
+      );
+
+      const fullMap: Record<string, string> = {};
+      const displayMap: Record<string, string> = {};
+      entries.forEach(([id, full, display]) => {
+        fullMap[id] = full;
+        displayMap[id] = display || full;
+      });
+      setImageUrls(fullMap);
+      setDisplayUrls(displayMap);
     };
     loadImageUrls();
   }, [items]);
@@ -486,7 +502,8 @@ export default function Inventory() {
   /** 精确封面：显式字段优先，其次第一张；都没有时返回 null，由占位图接管 */
   const coverOf = (item: InventoryItem): { id: string | null; url: string } => {
     const id = resolveCoverId(item.imageUrls, item.coverImageId);
-    return { id, url: id ? imageUrls[id] || '' : '' };
+    if (!id) return { id: null, url: '' };
+    return { id, url: displayUrls[id] || imageUrls[id] || '' };
   };
 
   const getItemImages = (item: InventoryItem): string[] => {
@@ -600,7 +617,7 @@ export default function Inventory() {
                 {cover.id === null ? (
                   <ImagePlaceholder label="暂无照片" hint="点击进入后添加" />
                 ) : cover.url ? (
-                  <img src={cover.url} alt={item.name} className="w-full h-full object-cover" />
+                  <img src={cover.url} alt={item.name} className="w-full h-full object-cover" loading="lazy" decoding="async" />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-stone-300">
                     <ImageIcon className="w-8 h-8" />
@@ -695,7 +712,11 @@ export default function Inventory() {
                     <div className={(showDetail.imageUrls || []).length === 1 ? 'relative' : 'grid grid-cols-2 gap-2'}>
                       {(showDetail.imageUrls || []).map((imageId, index) => {
                         const isCover = resolveCoverId(showDetail.imageUrls, showDetail.coverImageId) === imageId;
-                        const url = imageUrls[imageId];
+                        // 单图展示位较大，用原图；多图网格只用缩略图
+                        const isSingle = (showDetail.imageUrls || []).length === 1;
+                        const url = isSingle
+                          ? imageUrls[imageId] || displayUrls[imageId]
+                          : displayUrls[imageId] || imageUrls[imageId];
                         const single = (showDetail.imageUrls || []).length === 1;
                         return (
                           <div key={imageId} className="relative rounded-xl overflow-hidden bg-stone-100">
@@ -829,8 +850,8 @@ export default function Inventory() {
                       onUploadingChange={setUploading}
                       uploadPrefix="inventory"
                       maxImages={5}
-                      maxWidth={1200}
-                      maxHeight={1200}
+                      maxWidth={1600}
+                      maxHeight={1600}
                       emptyLabel="还没有物品照片"
                     />
                   </div>

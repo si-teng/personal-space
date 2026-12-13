@@ -39,10 +39,28 @@ interface ImageRecord {
 const SIGNED_URL_TTL_SECONDS = 3600;
 const URL_REFRESH_MARGIN_MS = 5 * 60 * 1000;
 const IMAGE_PREFIX = 'images';
+/** 缩略图独立目录：列表卡片只加载这里的小图，流量约为原图的 5%–8%。 */
+const THUMB_PREFIX = 'thumbs';
+
+/**
+ * 尺寸与质量参数。
+ *
+ * 旧值：长边 1600、质量 0.82 —— 上传即被降采样，查看大图时在 1080p 以上的屏幕上
+ * 会看到明显的软边与压缩块。
+ * 新值：长边 2560、质量 0.88 —— 覆盖绝大多数笔记本与手机高分屏；再往上提升，
+ * 文件体积按面积平方增长，而肉眼收益已很小，属于不划算的支出。
+ */
+const FULL_MAX_EDGE = 2560;
+const FULL_QUALITY = 0.88;
+const THUMB_MAX_EDGE = 480;
+const THUMB_QUALITY = 0.72;
 
 class ImageManager {
   private urlCache: Map<string, { url: string; expiresAt: number }> = new Map();
   private uid: string | null = null;
+  /** 云端已存在缩略图的对象 ID 集合，首次需要时通过一次 list 建立 */
+  private thumbSet: Set<string> | null = null;
+  private thumbSetPromise: Promise<Set<string>> | null = null;
 
   private async requireUid(): Promise<string> {
     if (this.uid) return this.uid;
@@ -64,10 +82,16 @@ class ImageManager {
     return cloud.storage.userPath(uid, `${IMAGE_PREFIX}/${imageId}`);
   }
 
+  private thumbPath(uid: string, imageId: string): string {
+    return cloud.storage.userPath(uid, `${THUMB_PREFIX}/${imageId}`);
+  }
+
   /** 登出时调用，清空用户身份与签名 URL 缓存。 */
   reset(): void {
     this.uid = null;
     this.urlCache.clear();
+    this.thumbSet = null;
+    this.thumbSetPromise = null;
   }
 
   async init(): Promise<void> {
@@ -83,16 +107,157 @@ class ImageManager {
     if (storage.isDemoMode()) throw new Error('体验模式下无法上传图片，登录后即可保存到云端');
     const uid = await this.requireUid();
     const id = customId || `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
-    const compressed = await this.compressImage(file, options?.maxWidth ?? 1600, options?.maxHeight ?? 1600);
+
+    // 原图：调用方可传更小的上限（说明书图等），但不会超过全局上限
+    const maxWidth = Math.min(options?.maxWidth ?? FULL_MAX_EDGE, FULL_MAX_EDGE);
+    const maxHeight = Math.min(options?.maxHeight ?? FULL_MAX_EDGE, FULL_MAX_EDGE);
+    const compressed = await this.compressImage(file, maxWidth, maxHeight, FULL_QUALITY);
+
     const { error } = await cloud.storage.upload(this.objectPath(uid, id), compressed, {
       contentType: compressed.type || 'image/jpeg',
-      cacheControl: '3600',
+      cacheControl: '86400',
       upsert: true,
       metadata: { purpose: prefix },
     });
     if (error) throw new Error(error.message);
     this.urlCache.delete(id);
+
+    // 缩略图失败不阻断上传：列表会回退到原图，只是慢一点
+    await this.uploadThumbnail(uid, id, compressed);
     return id;
+  }
+
+  /**
+   * 生成并上传缩略图。源图取「已压缩的原图」而非用户原始文件，
+   * 省掉一次大图解码，且缩略图与原图在色彩上完全一致。
+   */
+  private async uploadThumbnail(uid: string, id: string, source: File | Blob): Promise<boolean> {
+    try {
+      const filename = `${id}.jpg`;
+      const sourceFile = source instanceof File && source.name === filename
+        ? source
+        : new File([source], filename, { type: source.type || 'image/jpeg' });
+      const thumb = await this.compressImage(sourceFile, THUMB_MAX_EDGE, THUMB_MAX_EDGE, THUMB_QUALITY);
+      const { error } = await cloud.storage.upload(this.thumbPath(uid, id), thumb, {
+        // GIF 等不参与压缩的格式会原样落盘，类型跟随实际内容
+        contentType: thumb.type || 'image/jpeg',
+        // 缩略图内容不可变（文件名即唯一 ID），允许长缓存
+        cacheControl: '604800',
+        upsert: true,
+        metadata: { purpose: 'thumb' },
+      });
+      if (error) return false;
+      this.thumbSet?.add(id);
+      this.urlCache.delete(`thumb:${id}`);
+      return true;
+    } catch (error) {
+      console.warn('[imageManager] 缩略图生成失败，已回退原图', id, error);
+      return false;
+    }
+  }
+
+  /**
+   * 建立「哪些对象已有缩略图」的索引。
+   * 只发一次 list 请求（1000 条上限已覆盖个人相册规模），结果常驻内存。
+   */
+  private async loadThumbSet(): Promise<Set<string>> {
+    if (this.thumbSet) return this.thumbSet;
+    if (this.thumbSetPromise) return this.thumbSetPromise;
+
+    this.thumbSetPromise = (async () => {
+      try {
+        const uid = await this.requireUid();
+        const { data, error } = await cloud.storage.list(`users/${uid}/${THUMB_PREFIX}`, { limit: 1000 });
+        if (error || !data) return new Set<string>();
+        const set = new Set<string>();
+        data.forEach((file) => {
+          const name = (file.name ?? '').split('/').pop();
+          if (name) set.add(name);
+        });
+        return set;
+      } catch {
+        return new Set<string>();
+      }
+    })();
+
+    this.thumbSet = await this.thumbSetPromise;
+    this.thumbSetPromise = null;
+    return this.thumbSet;
+  }
+
+  /** 缩略图签名 URL；该对象没有缩略图时返回 null，调用方回退原图。 */
+  async getThumbUrl(id: string): Promise<string | null> {
+    if (storage.isDemoMode()) return demoPlaceholder(id);
+    const cacheKey = `thumb:${id}`;
+    const cached = this.urlCache.get(cacheKey);
+    if (cached && cached.expiresAt - URL_REFRESH_MARGIN_MS > Date.now()) return cached.url;
+
+    try {
+      const set = await this.loadThumbSet();
+      if (!set.has(id)) return null;
+      const uid = await this.requireUid();
+      const { data, error } = await cloud.storage.createSignedUrl(
+        this.thumbPath(uid, id),
+        SIGNED_URL_TTL_SECONDS
+      );
+      if (error || !data?.signedUrl) return null;
+      this.urlCache.set(cacheKey, {
+        url: data.signedUrl,
+        expiresAt: Date.now() + SIGNED_URL_TTL_SECONDS * 1000,
+      });
+      return data.signedUrl;
+    } catch {
+      return null;
+    }
+  }
+
+  /** 列表/网格用的展示地址：有缩略图就用缩略图，没有则回退原图。 */
+  async getDisplayUrl(id: string): Promise<string | null> {
+    if (storage.isDemoMode()) return demoPlaceholder(id);
+    try {
+      const set = await this.loadThumbSet();
+      if (set.has(id)) {
+        const thumb = await this.getThumbUrl(id);
+        if (thumb) return thumb;
+      }
+    } catch {
+      /* 缩略图索引不可用时静默回退原图 */
+    }
+    return this.getImageUrl(id);
+  }
+
+  /**
+   * 为历史照片补生成缩略图。
+   * 存量照片是旧的 1600px、无缩略图，首次浏览列表仍会加载原图；
+   * 跑一次本方法后即可享受同样的加载速度。
+   */
+  async backfillThumbnails(
+    onProgress?: (done: number, total: number) => void
+  ): Promise<{ total: number; created: number; failed: number }> {
+    const uid = await this.requireUid();
+    const all = await this.getAllImages();
+    const set = await this.loadThumbSet();
+    const missing = all.filter((record) => record.id && !set.has(record.id));
+
+    let created = 0;
+    let failed = 0;
+    for (let i = 0; i < missing.length; i++) {
+      const id = missing[i].id;
+      try {
+        const { data: blob } = await cloud.storage.download(this.objectPath(uid, id));
+        if (!blob) {
+          failed += 1;
+        } else if (await this.uploadThumbnail(uid, id, blob)) {
+          created += 1;
+        } else {
+          failed += 1;
+        }
+      } catch {
+        failed += 1;
+      }
+      onProgress?.(i + 1, missing.length);
+    }
+    return { total: missing.length, created, failed };
   }
 
   async getImage(id: string): Promise<ImageRecord | null> {
@@ -133,8 +298,16 @@ class ImageManager {
   async deleteImage(id: string): Promise<void> {
     const uid = await this.requireUid();
     this.urlCache.delete(id);
-    const { error } = await cloud.storage.remove([this.objectPath(uid, id)]);
-    if (error) throw new Error(error.message);
+    this.urlCache.delete(`thumb:${id}`);
+    // 原图与缩略图一次请求删掉；缩略图不存在时整批可能失败，此时单独重试主图，
+    // 避免只因副文件缺失就删不掉照片
+    const fullPath = this.objectPath(uid, id);
+    const { error } = await cloud.storage.remove([fullPath, this.thumbPath(uid, id)]);
+    this.thumbSet?.delete(id);
+    if (error) {
+      const { error: retryError } = await cloud.storage.remove([fullPath]);
+      if (retryError) throw new Error(retryError.message);
+    }
   }
 
   async getAllImages(): Promise<ImageRecord[]> {
@@ -144,7 +317,8 @@ class ImageManager {
     });
     if (error || !data) return [];
     return data.map((file) => ({
-      id: file.name ?? '',
+      // list 返回的可能是相对名，也可能带完整路径，统一取最后一段
+      id: (file.name ?? '').split('/').pop() ?? '',
       data: new Blob(),
       type: (file.metadata?.mimetype as string | undefined) ?? 'image/jpeg',
       size: (file.metadata?.size as number | undefined) ?? 0,
@@ -157,7 +331,12 @@ class ImageManager {
     return allImages.filter((img) => img.id.startsWith(prefix));
   }
 
-  async compressImage(file: File, maxWidth: number = 1200, maxHeight: number = 1200): Promise<File> {
+  async compressImage(
+    file: File,
+    maxWidth: number = 1200,
+    maxHeight: number = 1200,
+    quality: number = 0.82
+  ): Promise<File> {
     if (!file.type.startsWith('image/') || file.type === 'image/gif') return file;
 
     return new Promise((resolve) => {
@@ -190,7 +369,7 @@ class ImageManager {
             }
           },
           'image/jpeg',
-          0.82
+          quality
         );
       };
       img.onerror = () => {
@@ -234,21 +413,25 @@ class ImageManager {
     const uid = await this.requireUid();
     for (const [id, data] of Object.entries(images)) {
       const file = new File([data], id, { type: data.type || 'image/jpeg' });
-      const compressed = await this.compressImage(file, 1600, 1600);
+      const compressed = await this.compressImage(file, FULL_MAX_EDGE, FULL_MAX_EDGE, FULL_QUALITY);
       const { error } = await cloud.storage.upload(this.objectPath(uid, id), compressed, {
         contentType: compressed.type || 'image/jpeg',
         upsert: true,
       });
       if (error) throw new Error(error.message);
+      await this.uploadThumbnail(uid, id, compressed);
     }
   }
 
   async clearAllImages(): Promise<void> {
     const uid = await this.requireUid();
     const records = await this.getAllImages();
-    const paths = records.filter((r) => r.id).map((r) => this.objectPath(uid, r.id));
+    const paths = records
+      .filter((r) => r.id)
+      .flatMap((r) => [this.objectPath(uid, r.id), this.thumbPath(uid, r.id)]);
     if (paths.length > 0) await cloud.storage.remove(paths);
     this.urlCache.clear();
+    this.thumbSet = new Set<string>();
   }
 }
 

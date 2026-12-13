@@ -12,6 +12,7 @@ import { dataExporter } from './utils/dataExporter';
 import { dataImporter } from './utils/dataImporter';
 import { storage } from './utils/storage';
 import { StorageCleaner } from './components/StorageCleaner';
+import { ThumbnailOptimizer } from './components/ThumbnailOptimizer';
 import QuotesPage from './pages/Quotes';
 import GalleryPage from './pages/Gallery';
 import MoodPage from './pages/MoodLog';
@@ -137,6 +138,7 @@ function Navigation() {
                 {importing ? '导入中...' : '导入数据'}
               </label>
               <div className="border-t border-stone-100 py-1">
+                <ThumbnailOptimizer />
                 <StorageCleaner />
               </div>
             </div>

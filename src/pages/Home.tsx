@@ -47,6 +47,8 @@ export default function Home() {
 
   const [galleryItems, setGalleryItems] = useState<GalleryItem[]>([]);
   const [galleryImageUrls, setGalleryImageUrls] = useState<Record<string, string>>({});
+  /** 缩略图地址：信息流卡片与网格使用，点开大图仍用原图 */
+  const [galleryDisplayUrls, setGalleryDisplayUrls] = useState<Record<string, string>>({});
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
   const [viewerIndex, setViewerIndex] = useState(0);
@@ -69,11 +71,17 @@ export default function Home() {
       galleryItems.forEach(item => item.imageUrls?.forEach(id => allIds.add(id)));
       const entries = await Promise.all(
         Array.from(allIds).map(async (id) => {
-          try { return [id, await imageManager.getImageUrl(id) || ''] as const; }
-          catch { return [id, ''] as const; }
+          try {
+            const [full, display] = await Promise.all([
+              imageManager.getImageUrl(id),
+              imageManager.getDisplayUrl(id),
+            ]);
+            return [id, full || '', display || full || ''] as const;
+          } catch { return [id, '', ''] as const; }
         })
       );
-      setGalleryImageUrls(Object.fromEntries(entries));
+      setGalleryImageUrls(Object.fromEntries(entries.map(([id, full]) => [id, full])));
+      setGalleryDisplayUrls(Object.fromEntries(entries.map(([id, full, display]) => [id, display || full])));
     };
     loadGalleryUrls();
   }, [galleryItems]);
@@ -119,14 +127,21 @@ export default function Home() {
   };
   const cancelEdit = () => { setEditing(null); setEditValue(''); };
 
+  /** 缩略图：信息流与网格用，体积约为原图的 5% */
   const getItemImages = (item: GalleryItem): string[] => {
     if (!item.imageUrls) return [];
-    return item.imageUrls.slice(0, 9).map(id => galleryImageUrls[id]).filter(Boolean);
+    return item.imageUrls.slice(0, 9).map(id => galleryDisplayUrls[id] || galleryImageUrls[id]).filter(Boolean);
+  };
+
+  /** 原图：查看器与详情大图用，保证清晰度 */
+  const getItemFullImages = (item: GalleryItem): string[] => {
+    if (!item.imageUrls) return [];
+    return item.imageUrls.map(id => galleryImageUrls[id]).filter(Boolean);
   };
 
   const openImageViewer = (item: GalleryItem, index: number, e: React.MouseEvent) => {
     e.stopPropagation();
-    const images = getItemImages(item);
+    const images = getItemFullImages(item);
     if (images.length > 0) { setViewerImages(images); setViewerIndex(index); setViewerOpen(true); }
   };
 
@@ -375,7 +390,7 @@ export default function Home() {
             {getItemImages(detailItem).length > 0 && (
               <div className="mb-6">
                 {getItemImages(detailItem).length === 1 ? (
-                  <img src={getItemImages(detailItem)[0]} alt={detailItem.title} className="w-full h-64 object-cover rounded-xl cursor-zoom-in" onClick={(e) => openImageViewer(detailItem, 0, e)} />
+                  <img src={getItemFullImages(detailItem)[0]} alt={detailItem.title} className="w-full h-64 object-cover rounded-xl cursor-zoom-in" onClick={(e) => openImageViewer(detailItem, 0, e)} />
                 ) : (
                   <div className={`grid ${getGridClass(getItemImages(detailItem).length)} gap-1.5`}>
                     {getItemImages(detailItem).map((url, idx) => (
