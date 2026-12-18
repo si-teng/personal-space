@@ -6,19 +6,34 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        'warm-white': '#faf9f7',
-        'warm-gray': '#f5f4f2',
+        // 所有主题色均映射到 CSS 变量（index.css 中的 [data-theme="..."]），
+        // 页面组件里的既有 stone / indigo / white 类名无需改动即可跟随五套主题。
+        'warm-white': 'rgb(var(--c-bg) / <alpha-value>)',
+        'warm-gray': 'rgb(var(--c-subtle) / <alpha-value>)',
+        'white': 'rgb(var(--c-surface) / <alpha-value>)',
+        'stone': {
+          50: 'rgb(var(--c-subtle) / <alpha-value>)',
+          100: 'rgb(var(--c-subtle) / <alpha-value>)',
+          200: 'rgb(var(--c-border) / <alpha-value>)',
+          300: 'rgb(var(--c-border-strong) / <alpha-value>)',
+          400: 'rgb(var(--c-muted) / <alpha-value>)',
+          500: 'rgb(var(--c-ink-3) / <alpha-value>)',
+          600: 'rgb(var(--c-ink-2) / <alpha-value>)',
+          700: 'rgb(var(--c-ink-2-strong) / <alpha-value>)',
+          800: 'rgb(var(--c-ink) / <alpha-value>)',
+          900: 'rgb(var(--c-ink-strong) / <alpha-value>)',
+        },
         'indigo': {
-          50: '#eef2ff',
-          100: '#e0e7ff',
-          200: '#c7d2fe',
-          300: '#a5b4fc',
-          400: '#818cf8',
-          500: '#6366f1',
-          600: '#4f46e5',
-          700: '#4338ca',
-          800: '#3730a3',
-          900: '#312e81',
+          50: 'rgb(var(--c-accent-soft-2) / <alpha-value>)',
+          100: 'rgb(var(--c-accent-soft) / <alpha-value>)',
+          200: 'rgb(var(--c-accent-border) / <alpha-value>)',
+          300: 'rgb(var(--c-accent-border-strong) / <alpha-value>)',
+          400: 'rgb(var(--c-accent-muted) / <alpha-value>)',
+          500: 'rgb(var(--c-accent) / <alpha-value>)',
+          600: 'rgb(var(--c-accent-strong) / <alpha-value>)',
+          700: 'rgb(var(--c-accent-hover) / <alpha-value>)',
+          800: 'rgb(var(--c-accent-deep) / <alpha-value>)',
+          900: 'rgb(var(--c-accent-deep) / <alpha-value>)',
         },
         'cream': {
           50: '#fdfbf7',
@@ -32,6 +47,11 @@ module.exports = {
           800: '#856535',
           900: '#6d532d',
         }
+      },
+      borderRadius: {
+        lg: 'var(--radius-lg)',
+        xl: 'var(--radius-xl)',
+        '2xl': 'var(--radius-2xl)',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

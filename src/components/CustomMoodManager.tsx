@@ -139,24 +139,24 @@ export default function CustomMoodManager({ moods, onMoodsChange }: CustomMoodMa
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
+            className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-3 sm:p-4"
             onClick={() => setIsOpen(false)}
           >
             <motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
-              className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-hidden"
+              className="bg-white rounded-2xl w-full max-w-2xl modal-sheet-90 overflow-hidden"
               onClick={e => e.stopPropagation()}
             >
-              <div className="p-6 border-b border-gray-100 flex items-center justify-between">
-                <h2 className="text-xl font-semibold text-gray-800">自定义心情</h2>
-                <button onClick={() => setIsOpen(false)} className="p-2 hover:bg-gray-100 rounded-lg">
+              <div className="p-4 sm:p-6 border-b border-gray-100 flex items-center justify-between">
+                <h2 className="text-lg sm:text-xl font-semibold text-gray-800">自定义心情</h2>
+                <button onClick={() => setIsOpen(false)} className="p-2 hover:bg-gray-100 rounded-lg" aria-label="关闭">
                   <X className="w-5 h-5 text-gray-500" />
                 </button>
               </div>
 
-              <div className="p-6 space-y-6 overflow-y-auto max-h-[70vh]">
+              <div className="p-4 sm:p-6 space-y-5 sm:space-y-6 overflow-y-auto max-h-[70vh]">
                 {/* Existing Moods */}
                 <div>
                   <h3 className="text-sm font-medium text-gray-700 mb-3">已有心情</h3>

@@ -20,7 +20,7 @@ const LAYER_ID = 'confirm-dialog';
 
 /**
  * 统一二次确认框。
- * 用于删除作品、台账、语录、心情日志等不可撤销操作——这些操作此前都是点一下立即生效，
+ * 用于删除作品、台账、心情日志等不可撤销操作——这些操作此前都是点一下立即生效，
  * 误触后无法恢复，是用户反馈里"点了就没了"的直接来源。
  */
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({

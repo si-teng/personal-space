@@ -98,8 +98,8 @@ export function PasswordModal({ open, onClose, localPhone }: PasswordModalProps)
   };
 
   return (
-    <div className="fixed inset-0 z-[120] bg-black/40 flex items-center justify-center px-4" onClick={onClose}>
-      <div className="w-full max-w-sm bg-white rounded-2xl p-6" onClick={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-[120] bg-black/40 flex items-center justify-center px-3 sm:px-4" onClick={onClose}>
+      <div className="w-full max-w-sm max-h-[90vh] overflow-y-auto bg-white rounded-2xl p-4 sm:p-6" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between mb-4">
           <div className="flex items-center gap-2">
             <KeyRound size={18} className="text-indigo-600" />

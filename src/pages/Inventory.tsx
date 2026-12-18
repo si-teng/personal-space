@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Search, Package, Calendar, DollarSign, FileText, Trash2, Edit2, Download, X, Image as ImageIcon, Link as LinkIcon, Loader2, Archive, Filter, Settings, Star, AlertCircle } from 'lucide-react';
+import { Plus, Search, Package, Calendar, DollarSign, FileText, Trash2, Edit2, X, Image as ImageIcon, Link as LinkIcon, Loader2, Archive, Settings, Star, AlertCircle } from 'lucide-react';
 import { InventoryItem } from '../types';
 import { storage } from '../utils/storage';
 import { STORAGE_KEYS } from '../types';
 import { imageManager } from '../utils/imageManager';
+import { useThumbRefresh } from '../utils/maintenance';
 import { ImageUploader } from '../components/ImageUploader';
 import { ImageViewer } from '../components/ImageViewer';
 import { ImagePlaceholder } from '../components/ImagePlaceholder';
@@ -20,7 +21,7 @@ import {
 import { format, differenceInDays, parseISO } from 'date-fns';
 
 const STORAGE_KEY = STORAGE_KEYS.INVENTORY;
-const TAG_COLOR_KEY = 'personal_space_inventory_tag_colors';
+const TAG_COLOR_KEY = STORAGE_KEYS.INVENTORY_TAG_COLORS;
 
 const THEME_COLORS = [
   { name: '琥珀', bg: 'bg-amber-50', text: 'text-amber-700', border: 'border-amber-200', dot: 'bg-amber-400' },
@@ -58,6 +59,8 @@ export default function Inventory() {
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
   /** 缩略图地址：卡片与网格使用，原图地址保留给大图查看 */
   const [displayUrls, setDisplayUrls] = useState<Record<string, string>>({});
+  // 后台补图完成后把新地址并进来，卡片当场换成小图，无需刷新页面
+  useThumbRefresh((updates) => setDisplayUrls((prev) => ({ ...prev, ...updates })));
   const [manualImageUrl, setManualImageUrl] = useState<string>('');
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
@@ -120,26 +123,15 @@ export default function Inventory() {
         if (item.manualImageId) allImageIds.add(item.manualImageId);
       });
 
-      // 并发签发，原来是逐张 await 的串行循环：N 张图就是 N 次往返，列表越满首屏越慢
-      const entries = await Promise.all(
-        Array.from(allImageIds).map(async (imageId) => {
-          try {
-            const [full, display] = await Promise.all([
-              imageManager.getImageUrl(imageId),
-              imageManager.getDisplayUrl(imageId),
-            ]);
-            return [imageId, full || '', display || full || ''] as const;
-          } catch {
-            return [imageId, '', ''] as const;
-          }
-        })
-      );
-
-      const fullMap: Record<string, string> = {};
+      // 批量签发：整个列表最多 2 次签名请求，取代逐张各发 1 次请求
+      const ids = Array.from(allImageIds);
+      const [fullMap, rawDisplay] = await Promise.all([
+        imageManager.getImageUrls(ids),
+        imageManager.getDisplayUrls(ids),
+      ]);
       const displayMap: Record<string, string> = {};
-      entries.forEach(([id, full, display]) => {
-        fullMap[id] = full;
-        displayMap[id] = display || full;
+      ids.forEach((id) => {
+        displayMap[id] = rawDisplay[id] || fullMap[id] || '';
       });
       setImageUrls(fullMap);
       setDisplayUrls(displayMap);
@@ -451,16 +443,6 @@ export default function Inventory() {
     setShowModal(true);
   };
 
-  const handleExport = () => {
-    const csv = storage.exportToCSV(items);
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `inventory_${format(new Date(), 'yyyy-MM-dd')}.csv`;
-    a.click();
-  };
-
   const filteredItems = items
     .filter(item => {
       const matchesSearch = item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -562,22 +544,30 @@ export default function Inventory() {
   return (
     <div className="min-h-screen bg-stone-50 px-3 sm:px-6 py-6">
       <div className="max-w-6xl mx-auto">
-        <div className="flex items-center justify-between mb-8">
-          <div>
-            <h1 className="text-3xl font-bold text-stone-800 flex items-center gap-3">
-              <Package className="w-8 h-8 text-indigo-600" />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-3 mb-6 sm:mb-8 lg:gap-x-5">
+          <div className="min-w-0 flex-1 lg:flex-none">
+            <h1 className="text-[22px] sm:text-3xl font-bold text-stone-800 flex items-center gap-2 sm:gap-3 whitespace-nowrap">
+              <Package className="w-6 h-6 sm:w-8 sm:h-8 text-indigo-600 shrink-0" />
               物品台账
             </h1>
-            <p className="text-stone-500 mt-1">管理您的物品，追踪每日均摊成本</p>
+            <p className="text-sm sm:text-base text-stone-500 mt-1">管理您的物品，追踪每日均摊成本</p>
           </div>
-          <div className="flex gap-2">
-            <button onClick={() => { setShowSearch(!showSearch); if (showSearch) setSearchTerm(''); }} className={`p-2 rounded-lg transition ${showSearch ? 'bg-indigo-100 text-indigo-600' : 'text-stone-400 hover:text-stone-600 hover:bg-stone-100'}`}>
+          {/* 标签筛选：紧邻标题（≥lg 同行，小屏在标题下一行） */}
+          <div className="order-3 flex w-full flex-wrap items-center gap-2 lg:order-none lg:w-auto lg:flex-1 lg:min-w-0" role="group" aria-label="按标签筛选">
+            <button onClick={() => setCategoryFilter('')} aria-pressed={!categoryFilter} className={`px-4 py-2 rounded-full text-sm transition-colors ${!categoryFilter ? 'bg-indigo-600 text-white' : 'bg-white text-stone-600 hover:bg-stone-100'}`}>全部</button>
+            {categories.map(cat => {
+              return (
+                <button key={cat} onClick={() => setCategoryFilter(cat)} aria-pressed={categoryFilter === cat}
+                  className={`px-4 py-2 rounded-full text-sm transition-colors ${categoryFilter === cat ? 'bg-indigo-600 text-white' : `bg-white text-stone-600 hover:bg-stone-100`}`}>{cat}</button>
+              );
+            })}
+            <button onClick={() => setShowTagManager(true)} title="管理标签" aria-label="管理标签" className="p-2 text-stone-400 hover:text-indigo-600 hover:bg-white rounded-lg transition-colors"><Settings size={18} /></button>
+          </div>
+          <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button onClick={() => { setShowSearch(!showSearch); if (showSearch) setSearchTerm(''); }} className={`p-2.5 rounded-lg transition shrink-0 ${showSearch ? 'bg-indigo-100 text-indigo-600' : 'text-stone-400 hover:text-stone-600 hover:bg-stone-100'}`} title="搜索物品" aria-label="搜索物品">
               <Search size={18} />
             </button>
-            <button onClick={handleExport} className="flex items-center gap-2 px-3 py-2 bg-white border border-stone-200 rounded-lg hover:bg-stone-50 transition-colors text-sm">
-              <Download size={16} /> 导出
-            </button>
-            <button onClick={openAdd} className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors">
+            <button onClick={openAdd} className="flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors text-sm whitespace-nowrap shrink-0">
               <Plus size={18} /> 添加物品
             </button>
           </div>
@@ -592,19 +582,6 @@ export default function Inventory() {
             </motion.div>
           )}
         </AnimatePresence>
-
-        {/* Tag Filter Buttons */}
-        <div className="flex items-center gap-2 mb-6 flex-wrap">
-          <button onClick={() => setCategoryFilter('')} className={`px-4 py-2 rounded-full text-sm transition-colors ${!categoryFilter ? 'bg-indigo-600 text-white' : 'bg-white text-stone-600 hover:bg-stone-100'}`}>全部</button>
-          {categories.map(cat => {
-            const tc = getTagColorOnly(cat) || THEME_COLORS[0];
-            return (
-              <button key={cat} onClick={() => setCategoryFilter(cat)}
-                className={`px-4 py-2 rounded-full text-sm transition-colors ${categoryFilter === cat ? 'bg-indigo-600 text-white' : `bg-white text-stone-600 hover:bg-stone-100`}`}>{cat}</button>
-            );
-          })}
-          <button onClick={() => setShowTagManager(true)} className="p-2 text-stone-400 hover:text-indigo-600 hover:bg-white rounded-lg transition-colors ml-1"><Settings size={18} /></button>
-        </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredItems.map(item => {
@@ -670,14 +647,14 @@ export default function Inventory() {
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
               className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => setShowDetail(null)}>
               <motion.div initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.9 }}
-                className="bg-white rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-xl font-bold">{showDetail.name}</h2>
+                className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-2xl modal-sheet-90 overflow-y-auto" onClick={e => e.stopPropagation()}>
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <h2 className="text-lg sm:text-xl font-bold min-w-0 truncate">{showDetail.name}</h2>
                   <button onClick={() => setShowDetail(null)} className="p-2 hover:bg-stone-100 rounded-lg"><X className="w-5 h-5" /></button>
                 </div>
 
                 {(showDetail.imageUrls || []).length === 0 ? (
-                  <div className="mb-6 rounded-xl overflow-hidden h-48 bg-stone-50">
+                  <div className="mb-6 rounded-xl overflow-hidden aspect-[4/3] bg-stone-50">
                     <ImagePlaceholder
                       variant="detail"
                       onClick={() => { setShowDetail(null); openEdit(showDetail); }}
@@ -724,11 +701,11 @@ export default function Inventory() {
                               <img
                                 src={url}
                                 alt={`${showDetail.name} - ${index + 1}`}
-                                className={`w-full object-cover cursor-zoom-in ${single ? 'aspect-[4/3]' : 'aspect-square'}`}
+                                className="w-full aspect-[4/3] object-cover cursor-zoom-in"
                                 onClick={() => openImageViewer(showDetail, index)}
                               />
                             ) : (
-                              <div className={`w-full flex items-center justify-center text-stone-300 ${single ? 'aspect-[4/3]' : 'aspect-square'}`}>
+                              <div className="w-full aspect-[4/3] flex items-center justify-center text-stone-300">
                                 <ImageIcon className="w-6 h-6" />
                               </div>
                             )}
@@ -795,9 +772,9 @@ export default function Inventory() {
                     {showDetail.manualImageId ? (
                       <div className="mt-2 border border-stone-200 rounded-lg overflow-hidden cursor-zoom-in" onClick={openManualViewer}>
                         {manualImageUrl ? (
-                          <img src={manualImageUrl} alt="说明书" className="w-full h-40 object-contain bg-stone-50 hover:bg-stone-100 transition-colors" />
+                          <img src={manualImageUrl} alt="说明书" className="w-full aspect-[4/3] object-contain bg-stone-50 hover:bg-stone-100 transition-colors" />
                         ) : (
-                          <div className="w-full h-40 flex items-center justify-center bg-stone-50">
+                          <div className="w-full aspect-[4/3] flex items-center justify-center bg-stone-50">
                             <Loader2 className="w-6 h-6 text-stone-400 animate-spin" />
                           </div>
                         )}
@@ -832,163 +809,288 @@ export default function Inventory() {
           {showModal && (
             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
               className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-              <motion.div initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.9 }}
-                className="bg-white rounded-2xl p-6 w-full max-w-md max-h-[90vh] overflow-y-auto">
-                <h2 className="text-xl font-bold mb-4">{editingItem ? '编辑物品' : '添加物品'}</h2>
-                <form onSubmit={handleSubmit} className="space-y-4">
-                  <div>
-                    <label className="block text-sm text-stone-600 mb-2">
-                      物品照片
-                      <span className="ml-1 text-xs font-normal text-stone-400">可留空</span>
-                    </label>
-                    <ImageUploader
-                      images={formData.imageIds}
-                      onChange={(ids) => setFormData(prev => ({ ...prev, imageIds: ids }))}
-                      coverId={formData.coverId}
-                      onCoverChange={(id) => setFormData(prev => ({ ...prev, coverId: id }))}
-                      onUploaded={(id) => sessionUploads.current.push(id)}
-                      onUploadingChange={setUploading}
-                      uploadPrefix="inventory"
-                      maxImages={5}
-                      emptyLabel="还没有物品照片"
-                    />
+              <motion.div initial={{ scale: 0.96 }} animate={{ scale: 1 }} exit={{ scale: 0.96 }}
+                className="bg-white rounded-2xl w-full max-w-[920px] modal-sheet-92 flex flex-col shadow-2xl overflow-hidden">
+                {/* 头部 */}
+                <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-stone-100 flex items-start justify-between gap-4 shrink-0">
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-semibold text-stone-800">
+                      {editingItem ? '编辑物品' : '添加物品'}
+                    </h2>
+                    <p className="mt-1 text-xs text-stone-400 leading-relaxed">
+                      登记物品照片、名称、分类、价格与说明书，所有内容集中在一屏内完成编辑。
+                    </p>
                   </div>
-                  <input type="text" placeholder="物品名称" value={formData.name} onChange={e => setFormData({ ...formData, name: e.target.value })}
-                    className="w-full px-4 py-3 border border-stone-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none" required />
-                  <div>
-                    <label className="block text-sm text-stone-600 mb-2">物品分类</label>
-                    {categories.length > 0 ? (
-                      <div className="flex flex-wrap gap-1.5">
-                        {categories.map(cat => {
-                          const tc = getTagColorOnly(cat) || THEME_COLORS[0];
-                          return (
-                            <button key={cat} type="button" onClick={() => setFormData({ ...formData, category: cat })}
-                              className={`px-2.5 py-1 text-[11px] rounded-full border transition-colors ${tc.bg} ${tc.text} ${tc.border} ${formData.category === cat ? 'ring-2 ring-indigo-400' : ''}`}>{cat}</button>
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      <p className="text-sm text-stone-400">暂无分类标签，请先在页面上方标签管理中新增</p>
-                    )}
-                  </div>
-                  <div>
-                    <label className="block text-sm text-stone-600 mb-2">购买时间与价格</label>
-                    <input type="date" value={formData.purchaseDate} onChange={e => setFormData({ ...formData, purchaseDate: e.target.value })}
-                      className="w-full px-4 py-3 border border-stone-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none rounded-b-none" required />
-                    <input type="number" placeholder="购买价格" value={formData.cost} onChange={e => setFormData({ ...formData, cost: e.target.value })}
-                      className="w-full px-4 py-3 border border-t-0 border-stone-200 rounded-xl rounded-t-none focus:ring-2 focus:ring-indigo-500 outline-none" required />
-                  </div>
-                  <div>
-                    <label className="block text-sm text-stone-500 mb-2">费用展示模式</label>
-                    <div className="flex bg-stone-100 rounded-lg p-0.5">
-                      {(Object.entries(viewModeLabels) as [CostViewMode, { short: string; full: string }][]).map(([mode, label]) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() => setFormData({ ...formData, costViewMode: mode })}
-                          className={`flex-1 px-3 py-2 text-sm rounded-md transition-colors ${
-                            formData.costViewMode === mode
-                              ? 'bg-white text-indigo-600 shadow-sm font-medium'
-                              : 'text-stone-500 hover:text-stone-700'
-                          }`}
-                        >
-                          {label.short}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm text-stone-600">是否已退役</span>
-                      <button type="button" onClick={() => { setFormData({ ...formData, retireDate: formData.retireDate ? '' : (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; })() }); }}
-                        className={`relative w-10 h-6 rounded-full transition-colors ${formData.retireDate ? 'bg-amber-500' : 'bg-stone-300'}`}>
-                        <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${formData.retireDate ? 'translate-x-4' : ''}`} />
-                      </button>
-                    </div>
-                    {formData.retireDate && (
-                      <div>
-                        <label className="block text-sm text-stone-500 mb-1">退役时间</label>
-                        <input type="date" value={formData.retireDate} onChange={e => setFormData({ ...formData, retireDate: e.target.value })}
-                          className="w-full px-4 py-3 border border-stone-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none" />
-                      </div>
-                    )}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => { if (!saving) cancelForm(); }}
+                    disabled={saving}
+                    className="p-1.5 rounded-lg text-stone-400 hover:text-stone-600 hover:bg-stone-100 disabled:opacity-50 shrink-0"
+                    title="关闭"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
 
-                  <div>
-                    <label className="block text-sm text-stone-600 mb-2">说明书</label>
-                    <div className="flex gap-2 mb-2">
-                      <button type="button" onClick={() => setManualType('link')} className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm ${manualType === 'link' ? 'bg-indigo-100 text-indigo-600' : 'bg-stone-100'}`}>
-                        <LinkIcon className="w-4 h-4" /> 链接
-                      </button>
-                      <button type="button" onClick={() => setManualType('image')} className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm ${manualType === 'image' ? 'bg-indigo-100 text-indigo-600' : 'bg-stone-100'}`}>
-                        <ImageIcon className="w-4 h-4" /> 图片
-                      </button>
-                    </div>
-                    {manualType === 'link' ? (
-                      <input type="url" placeholder="说明书链接" value={formData.manualUrl} onChange={e => setFormData({ ...formData, manualUrl: e.target.value })}
-                        className="w-full px-4 py-3 border border-stone-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none" />
-                    ) : (
-                      <div className="flex items-center gap-3">
-                        {formData.manualImageId && imageUrls[formData.manualImageId] ? (
-                          <div className="relative w-20 h-20 rounded-lg overflow-hidden bg-stone-100 group">
-                            <img src={imageUrls[formData.manualImageId]} alt="说明书" className="w-full h-full object-cover" />
+                <form onSubmit={handleSubmit} className="flex-1 min-h-0 flex flex-col">
+                  {/* 主体：左右两栏，桌面端无需滚动即可编辑全部字段 */}
+                  <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
+                    <div className="grid grid-cols-1 md:grid-cols-[minmax(0,330px)_minmax(0,1fr)] gap-5 sm:gap-6">
+                      {/* 左栏：照片 / 名称 / 分类 */}
+                      <div className="min-w-0 space-y-4">
+                        <div>
+                          <div className="flex items-center justify-between mb-2">
+                            <label className="text-xs font-medium text-stone-500">物品照片</label>
+                            <span className="text-[11px] text-stone-400">可留空</span>
+                          </div>
+                          <ImageUploader
+                            images={formData.imageIds}
+                            onChange={(ids) => setFormData(prev => ({ ...prev, imageIds: ids }))}
+                            coverId={formData.coverId}
+                            onCoverChange={(id) => setFormData(prev => ({ ...prev, coverId: id }))}
+                            onUploaded={(id) => sessionUploads.current.push(id)}
+                            onUploadingChange={setUploading}
+                            uploadPrefix="inventory"
+                            maxImages={5}
+                            gridClassName="grid-cols-3"
+                            emptyLabel="还没有物品照片"
+                          />
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label className="text-xs font-medium text-stone-500">
+                              物品名称 <span className="text-rose-500">*</span>
+                            </label>
+                            <span className="text-[11px] text-stone-400">{formData.name.length} 字</span>
+                          </div>
+                          <input
+                            type="text"
+                            placeholder="例如：iPhone 16 Pro"
+                            value={formData.name}
+                            onChange={e => setFormData({ ...formData, name: e.target.value })}
+                            className="w-full h-10 px-3 text-sm border border-stone-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                            required
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-stone-500 mb-1.5">物品分类</label>
+                          {categories.length > 0 ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {categories.map(cat => {
+                                const tc = getTagColorOnly(cat) || THEME_COLORS[0];
+                                return (
+                                  <button
+                                    key={cat}
+                                    type="button"
+                                    onClick={() => setFormData({ ...formData, category: cat })}
+                                    className={`px-3 py-1.5 text-xs rounded-full border transition-colors ${tc.bg} ${tc.text} ${tc.border} ${formData.category === cat ? 'ring-2 ring-indigo-400' : ''}`}
+                                  >
+                                    {cat}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-stone-400">暂无分类标签，请先在页面上方标签管理中新增</p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 右栏：购买信息 / 展示模式 / 退役 / 说明书 */}
+                      <div className="min-w-0 space-y-4">
+                        <div>
+                          <label className="block text-xs font-medium text-stone-500 mb-1.5">
+                            购买时间与价格 <span className="text-rose-500">*</span>
+                          </label>
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <span className="block text-[11px] text-stone-400 mb-1">购买日期</span>
+                              <input
+                                type="date"
+                                value={formData.purchaseDate}
+                                onChange={e => setFormData({ ...formData, purchaseDate: e.target.value })}
+                                className="w-full h-10 px-3 text-sm border border-stone-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                                required
+                              />
+                            </div>
+                            <div>
+                              <span className="block text-[11px] text-stone-400 mb-1">购买价格（元）</span>
+                              <input
+                                type="number"
+                                placeholder="例如：6828"
+                                value={formData.cost}
+                                onChange={e => setFormData({ ...formData, cost: e.target.value })}
+                                className="w-full h-10 px-3 text-sm border border-stone-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                                required
+                              />
+                            </div>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-stone-500 mb-1.5">费用展示模式</label>
+                          <div className="flex bg-stone-100 rounded-xl p-0.5">
+                            {(Object.entries(viewModeLabels) as [CostViewMode, { short: string; full: string }][]).map(([mode, label]) => (
+                              <button
+                                key={mode}
+                                type="button"
+                                onClick={() => setFormData({ ...formData, costViewMode: mode })}
+                                className={`flex-1 px-3 py-2 text-sm rounded-lg transition-colors ${
+                                  formData.costViewMode === mode
+                                    ? 'bg-white text-indigo-600 shadow-sm font-medium'
+                                    : 'text-stone-500 hover:text-stone-700'
+                                }`}
+                              >
+                                {label.short}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between h-8">
+                            <span className="text-xs font-medium text-stone-500">是否已退役</span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-[11px] text-stone-400">{formData.retireDate ? '已退役' : '使用中'}</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFormData({
+                                    ...formData,
+                                    retireDate: formData.retireDate
+                                      ? ''
+                                      : (() => {
+                                          const d = new Date();
+                                          return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+                                        })(),
+                                  });
+                                }}
+                                className={`relative w-10 h-6 rounded-full transition-colors ${formData.retireDate ? 'bg-amber-500' : 'bg-stone-300'}`}
+                                aria-label="切换是否已退役"
+                              >
+                                <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${formData.retireDate ? 'translate-x-4' : ''}`} />
+                              </button>
+                            </div>
+                          </div>
+                          {formData.retireDate && (
+                            <div className="mt-2">
+                              <label className="block text-[11px] text-stone-400 mb-1">退役时间</label>
+                              <input
+                                type="date"
+                                value={formData.retireDate}
+                                onChange={e => setFormData({ ...formData, retireDate: e.target.value })}
+                                className="w-full h-10 px-3 text-sm border border-stone-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-medium text-stone-500 mb-1.5">说明书</label>
+                          <div className="flex items-center gap-2 mb-2">
                             <button
                               type="button"
-                              onClick={removeManualImage}
-                              className="absolute top-1 right-1 p-1 bg-red-500 text-white rounded-full sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+                              onClick={() => setManualType('link')}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs transition-colors ${manualType === 'link' ? 'bg-indigo-100 text-indigo-600 font-medium' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'}`}
                             >
-                              <X className="w-3 h-3" />
+                              <LinkIcon className="w-3.5 h-3.5" /> 链接
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setManualType('image')}
+                              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs transition-colors ${manualType === 'image' ? 'bg-indigo-100 text-indigo-600 font-medium' : 'bg-stone-100 text-stone-600 hover:bg-stone-200'}`}
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" /> 图片
                             </button>
                           </div>
-                        ) : (
-                          <label className="flex items-center gap-2 px-4 py-2 border border-stone-200 rounded-lg hover:bg-stone-50 cursor-pointer transition-colors">
-                            <ImageIcon className="w-4 h-4" />
-                            <span className="text-sm">上传说明书</span>
+                          {manualType === 'link' ? (
                             <input
-                              type="file"
-                              accept="image/*"
-                              onChange={handleManualImageUpload}
-                              className="hidden"
+                              type="url"
+                              placeholder="说明书链接"
+                              value={formData.manualUrl}
+                              onChange={e => setFormData({ ...formData, manualUrl: e.target.value })}
+                              className="w-full h-10 px-3 text-sm border border-stone-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-indigo-500"
                             />
-                          </label>
-                        )}
+                          ) : (
+                            <div className="flex items-center gap-3">
+                              {formData.manualImageId && imageUrls[formData.manualImageId] ? (
+                                <div className="relative w-20 h-20 rounded-xl overflow-hidden bg-stone-100 group">
+                                  <img src={imageUrls[formData.manualImageId]} alt="说明书" className="w-full h-full object-cover" />
+                                  <button
+                                    type="button"
+                                    onClick={removeManualImage}
+                                    className="absolute top-1.5 right-1.5 h-7 w-7 inline-flex items-center justify-center bg-red-500 text-white rounded-full shadow-sm transition-opacity"
+                                    title="移除说明书图片"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <label className="flex items-center gap-2 px-4 h-10 border border-dashed border-stone-300 rounded-xl hover:bg-stone-50 cursor-pointer transition-colors text-sm text-stone-600">
+                                  <ImageIcon className="w-4 h-4" />
+                                  <span>上传说明书图片</span>
+                                  <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={handleManualImageUpload}
+                                    className="hidden"
+                                  />
+                                </label>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    )}
+                    </div>
                   </div>
 
-                  {(saveError || saveStage) && (
-                    <div
-                      className={`flex items-start gap-2 px-3 py-2 rounded-lg text-xs ${
-                        saveError ? 'bg-red-50 text-red-600' : 'bg-indigo-50 text-indigo-600'
-                      }`}
-                    >
-                      {saveError ? (
-                        <AlertCircle size={14} className="mt-0.5 shrink-0" />
-                      ) : (
-                        <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />
-                      )}
-                      <span className="flex-1">{saveError || saveStage}</span>
+                  {/* 底部 */}
+                  <div className="px-4 sm:px-6 py-3 sm:py-3.5 border-t border-stone-100 bg-stone-50/50 shrink-0">
+                    {(saveError || saveStage) && (
+                      <div
+                        className={`mb-2.5 flex items-start gap-2 px-3 py-2 rounded-lg text-xs ${
+                          saveError ? 'bg-red-50 text-red-600' : 'bg-indigo-50 text-indigo-600'
+                        }`}
+                      >
+                        {saveError ? (
+                          <AlertCircle size={14} className="mt-0.5 shrink-0" />
+                        ) : (
+                          <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />
+                        )}
+                        <span className="flex-1">{saveError || saveStage}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2.5">
+                      <span className="mr-auto text-[11.5px] text-stone-400 hidden sm:inline">
+                        {editingItem ? '保存后立即更新台账与日均成本' : '保存后自动计入物品台账与费用统计'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={cancelForm}
+                        disabled={saving}
+                        className="flex-1 sm:flex-none px-4 py-2.5 sm:py-2 border border-stone-200 rounded-xl text-sm text-stone-600 hover:bg-stone-50 transition-colors disabled:opacity-50"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={saving || uploading}
+                        className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        {saving ? (
+                          <>
+                            <Loader2 size={15} className="animate-spin" />
+                            {saveStage ? '整理中…' : '保存中…'}
+                          </>
+                        ) : uploading ? (
+                          '照片上传中…'
+                        ) : (
+                          '保存'
+                        )}
+                      </button>
                     </div>
-                  )}
-
-                  <div className="flex gap-3 pt-4">
-                    <button type="button" onClick={cancelForm} disabled={saving} className="flex-1 py-3 border border-stone-200 rounded-xl hover:bg-stone-50 transition-colors disabled:opacity-50">取消</button>
-                    <button
-                      type="submit"
-                      disabled={saving || uploading}
-                      className="flex-1 py-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
-                    >
-                      {saving ? (
-                        <>
-                          <Loader2 size={16} className="animate-spin" />
-                          {saveStage ? '整理中…' : '保存中…'}
-                        </>
-                      ) : uploading ? (
-                        '照片上传中…'
-                      ) : (
-                        '保存'
-                      )}
-                    </button>
                   </div>
                 </form>
               </motion.div>
@@ -999,7 +1101,7 @@ export default function Inventory() {
         {/* Tag Manager Modal */}
         {showTagManager && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => { setShowTagManager(false); setEditingTag(null); }}>
-            <div className="bg-white rounded-2xl p-6 w-full max-w-md" onClick={e => e.stopPropagation()}>
+            <div className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-md max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-lg font-bold">管理分类标签</h3>
                 <button onClick={() => { setShowTagManager(false); setEditingTag(null); }} className="p-2 hover:bg-stone-100 rounded-lg"><X size={20} /></button>

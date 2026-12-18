@@ -8,6 +8,7 @@ import Underline from '@tiptap/extension-underline';
 import { GalleryItem, STORAGE_KEYS, UserProfile } from '../types';
 import { storage } from '../utils/storage';
 import { imageManager } from '../utils/imageManager';
+import { useThumbRefresh } from '../utils/maintenance';
 import { ImageUploader } from '../components/ImageUploader';
 import { ImageViewer } from '../components/ImageViewer';
 import { ImagePlaceholder } from '../components/ImagePlaceholder';
@@ -48,6 +49,8 @@ export default function Gallery() {
   const [imageUrls, setImageUrls] = useState<Record<string, string>>({});
   /** 缩略图地址：列表与网格使用，原图地址保留给大图查看 */
   const [displayUrls, setDisplayUrls] = useState<Record<string, string>>({});
+  // 后台补图完成后把新地址并进来，列表当场换成小图，无需刷新页面
+  useThumbRefresh((updates) => setDisplayUrls((prev) => ({ ...prev, ...updates })));
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerIndex, setViewerIndex] = useState(0);
   const [viewerImages, setViewerImages] = useState<string[]>([]);
@@ -109,26 +112,19 @@ export default function Gallery() {
       const missing = Array.from(allImageIds).filter((id) => !imageUrls[id]);
       if (missing.length === 0) return;
 
-      const entries = await Promise.all(
-        missing.map(async (imageId) => {
-          try {
-            const [full, display] = await Promise.all([
-              imageManager.getImageUrl(imageId),
-              imageManager.getDisplayUrl(imageId),
-            ]);
-            return [imageId, full || '', display || full || ''] as const;
-          } catch {
-            return [imageId, '', ''] as const;
-          }
-        })
-      );
+      // 批量签发：整个列表最多 2 次签名请求（缩略图 1 次 + 原图 1 次），
+      // 取代逐张各发 1 次请求（20 张图 = 40 次往返）
+      const [fullMap, displayMap] = await Promise.all([
+        imageManager.getImageUrls(missing),
+        imageManager.getDisplayUrls(missing),
+      ]);
       if (cancelled) return;
-      setImageUrls((prev) => ({ ...prev, ...Object.fromEntries(entries.map(([id, full]) => [id, full])) }));
+      setImageUrls((prev) => ({ ...prev, ...fullMap }));
       // 列表只加载缩略图：单张约 30–40KB，相对原图的 600KB 下降 90% 以上
       setDisplayUrls((prev) => {
         const next = { ...prev };
-        entries.forEach(([id, full, display]) => {
-          next[id] = display || full || prev[id] || '';
+        missing.forEach((id) => {
+          next[id] = displayMap[id] || fullMap[id] || prev[id] || '';
         });
         return next;
       });
@@ -485,7 +481,7 @@ export default function Gallery() {
     <div className="min-h-screen bg-stone-50 px-3 sm:px-6 py-6">
       <div className="max-w-6xl mx-auto">
         <div className="flex items-center justify-between mb-8">
-          <h1 className="text-3xl font-bold text-stone-800">作品画廊</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-stone-800">作品画廊</h1>
           <button
             onClick={openAdd}
             className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
@@ -570,115 +566,164 @@ export default function Gallery() {
               className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
             >
               <motion.div
-                initial={{ scale: 0.9 }}
+                initial={{ scale: 0.96 }}
                 animate={{ scale: 1 }}
-                exit={{ scale: 0.9 }}
-                className="bg-white rounded-2xl p-6 w-full max-w-lg max-h-[90vh] overflow-y-auto"
+                exit={{ scale: 0.96 }}
+                className="bg-white rounded-2xl w-full max-w-[920px] modal-sheet-92 flex flex-col shadow-2xl overflow-hidden"
               >
-                <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-xl font-bold">{selectedItem ? '编辑作品' : '添加新作品'}</h2>
-                  <button onClick={() => closeModal({ discardUploads: true })} className="p-2 hover:bg-stone-100 rounded-lg">
-                    <X size={20} />
+                {/* 头部 */}
+                <div className="px-4 sm:px-6 pt-4 sm:pt-5 pb-3.5 border-b border-stone-100 flex items-start justify-between gap-4 shrink-0">
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-semibold text-stone-800">
+                      {selectedItem ? '编辑作品' : '添加新作品'}
+                    </h2>
+                    <p className="mt-1 text-xs text-stone-400 leading-relaxed">
+                      上传作品照片并填写标题、分类与故事，所有内容在一个页面内即可完成。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => closeModal({ discardUploads: true })}
+                    disabled={saving}
+                    className="p-1.5 rounded-lg text-stone-400 hover:text-stone-600 hover:bg-stone-100 disabled:opacity-50 shrink-0"
+                    title="关闭"
+                  >
+                    <X size={18} />
                   </button>
                 </div>
 
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-medium text-stone-700 mb-2">
-                      作品图片
-                      <span className="ml-1 font-normal text-stone-400 text-xs">可留空，仅保存文字</span>
-                    </label>
-                    <ImageUploader
-                      images={formData.imageIds}
-                      onChange={(ids) => setFormData((prev) => ({ ...prev, imageIds: ids }))}
-                      coverId={formData.coverId}
-                      onCoverChange={(id) => setFormData((prev) => ({ ...prev, coverId: id }))}
-                      onUploaded={(id) => sessionUploads.current.push(id)}
-                      onUploadingChange={setUploading}
-                      uploadPrefix="gallery"
-                      maxImages={10}
-                      emptyLabel="还没有作品照片"
-                    />
-                  </div>
+                {/* 主体：左右两栏，桌面端无需滚动即可编辑全部内容 */}
+                <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
+                  <div className="grid grid-cols-1 md:grid-cols-[minmax(0,340px)_minmax(0,1fr)] gap-5 sm:gap-6">
+                    {/* 左栏：作品图片 */}
+                    <div className="min-w-0">
+                      <div className="flex items-center justify-between mb-2">
+                        <label className="text-xs font-medium text-stone-500">作品图片</label>
+                        <span className="text-[11px] text-stone-400">可留空，仅保存文字</span>
+                      </div>
+                      <ImageUploader
+                        images={formData.imageIds}
+                        onChange={(ids) => setFormData((prev) => ({ ...prev, imageIds: ids }))}
+                        coverId={formData.coverId}
+                        onCoverChange={(id) => setFormData((prev) => ({ ...prev, coverId: id }))}
+                        onUploaded={(id) => sessionUploads.current.push(id)}
+                        onUploadingChange={setUploading}
+                        uploadPrefix="gallery"
+                        maxImages={10}
+                        gridClassName="grid-cols-3"
+                        emptyLabel="还没有作品照片"
+                      />
+                    </div>
 
-                  <input
-                    type="text"
-                    placeholder="作品标题（必填）"
-                    value={formData.title}
-                    onChange={(e) => {
-                      setFormData((prev) => ({ ...prev, title: e.target.value }));
-                      if (formError) setFormError('');
-                    }}
-                    className={`w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none ${
-                      formError ? 'border-red-300 bg-red-50/40' : 'border-stone-200'
-                    }`}
-                  />
-                  {formError && <p className="text-xs text-red-500 -mt-2">{formError}</p>}
+                    {/* 右栏：文字信息 */}
+                    <div className="min-w-0 space-y-4">
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-xs font-medium text-stone-500">
+                            作品标题 <span className="text-rose-500">*</span>
+                          </label>
+                          <span className="text-[11px] text-stone-400">{formData.title.length} 字</span>
+                        </div>
+                        <input
+                          type="text"
+                          placeholder="给作品起个名字"
+                          value={formData.title}
+                          onChange={(e) => {
+                            setFormData((prev) => ({ ...prev, title: e.target.value }));
+                            if (formError) setFormError('');
+                          }}
+                          className={`w-full h-10 px-3 text-sm border rounded-xl bg-white outline-none focus:ring-2 focus:ring-indigo-500 ${
+                            formError ? 'border-red-300 bg-red-50/40' : 'border-stone-200'
+                          }`}
+                        />
+                        {formError && <p className="mt-1.5 text-xs text-red-500">{formError}</p>}
+                      </div>
 
-                  <select
-                    value={formData.category}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, category: e.target.value }))}
-                    className="w-full px-4 py-2 border border-stone-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
-                  >
-                    {categories
-                      .filter((c) => c !== '全部')
-                      .map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                  </select>
+                      <div>
+                        <label className="block text-xs font-medium text-stone-500 mb-1.5">作品分类</label>
+                        <select
+                          value={formData.category}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, category: e.target.value }))}
+                          className="w-full h-10 px-3 text-sm border border-stone-200 rounded-xl bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          {categories
+                            .filter((c) => c !== '全部')
+                            .map((c) => (
+                              <option key={c} value={c}>
+                                {c}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
 
-                  <textarea
-                    placeholder="简短描述（卡片展示）"
-                    value={formData.description}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
-                    className="w-full px-4 py-2 border border-stone-200 rounded-lg h-20 resize-none focus:ring-2 focus:ring-indigo-500 outline-none"
-                  />
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-xs font-medium text-stone-500">简短描述</label>
+                          <span className="text-[11px] text-stone-400">显示在作品卡片上</span>
+                        </div>
+                        <textarea
+                          placeholder="用一两句话介绍这个作品…"
+                          value={formData.description}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, description: e.target.value }))}
+                          className="w-full px-3 py-2 border border-stone-200 rounded-xl text-sm h-[72px] resize-none outline-none focus:ring-2 focus:ring-indigo-500 bg-white"
+                        />
+                      </div>
 
-                  <div>
-                    <label className="block text-sm font-medium text-stone-700 mb-2">作品故事</label>
-                    <div className="border border-stone-200 rounded-lg p-3 min-h-[150px] prose prose-sm max-w-none">
-                      <EditorContent editor={storyEditor} />
+                      <div>
+                        <div className="flex items-center justify-between mb-1.5">
+                          <label className="text-xs font-medium text-stone-500">作品故事</label>
+                          <span className="text-[11px] text-stone-400">选填，记录背后的故事</span>
+                        </div>
+                        <div className="border border-stone-200 rounded-xl p-3 min-h-[170px] max-h-[280px] overflow-y-auto prose prose-sm max-w-none focus-within:ring-2 focus-within:ring-indigo-500 bg-white [&_.ProseMirror]:min-h-[170px]">
+                          <EditorContent editor={storyEditor} />
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
 
-                {(saveError || saveStage) && (
-                  <div
-                    className={`mt-4 flex items-start gap-2 px-3 py-2 rounded-lg text-xs ${
-                      saveError ? 'bg-red-50 text-red-600' : 'bg-indigo-50 text-indigo-600'
-                    }`}
-                  >
-                    {saveError ? <AlertCircle size={14} className="mt-0.5 shrink-0" /> : <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />}
-                    <span className="flex-1">{saveError || saveStage}</span>
+                {/* 底部 */}
+                <div className="px-4 sm:px-6 py-3 sm:py-3.5 border-t border-stone-100 bg-stone-50/50 shrink-0">
+                  {(saveError || saveStage) && (
+                    <div
+                      className={`mb-2.5 flex items-start gap-2 px-3 py-2 rounded-lg text-xs ${
+                        saveError ? 'bg-red-50 text-red-600' : 'bg-indigo-50 text-indigo-600'
+                      }`}
+                    >
+                      {saveError ? <AlertCircle size={14} className="mt-0.5 shrink-0" /> : <Loader2 size={14} className="mt-0.5 shrink-0 animate-spin" />}
+                      <span className="flex-1">{saveError || saveStage}</span>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-2.5">
+                    <span className="mr-auto text-[11.5px] text-stone-400 hidden sm:inline">
+                      保存后展示在「作品画廊」对应分类下
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => closeModal({ discardUploads: true })}
+                      disabled={saving}
+                      className="flex-1 sm:flex-none px-4 py-2.5 sm:py-2 rounded-xl border border-stone-200 text-stone-600 text-sm hover:bg-stone-50 disabled:opacity-50 transition-colors"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSubmit}
+                      disabled={saving || uploading}
+                      className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2.5 sm:py-2 rounded-xl bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                    >
+                      {saving ? (
+                        <>
+                          <Loader2 size={15} className="animate-spin" />
+                          {saveStage ? '整理中…' : '保存中…'}
+                        </>
+                      ) : uploading ? (
+                        '照片上传中…'
+                      ) : (
+                        '保存'
+                      )}
+                    </button>
                   </div>
-                )}
-
-                <div className="flex gap-3 mt-6">
-                  <button
-                    onClick={() => closeModal({ discardUploads: true })}
-                    disabled={saving}
-                    className="flex-1 py-2 border border-stone-200 rounded-lg hover:bg-stone-50 disabled:opacity-50"
-                  >
-                    取消
-                  </button>
-                  <button
-                    onClick={handleSubmit}
-                    disabled={saving || uploading}
-                    className="flex-1 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
-                  >
-                    {saving ? (
-                      <>
-                        <Loader2 size={15} className="animate-spin" />
-                        {saveStage ? '整理中…' : '保存中…'}
-                      </>
-                    ) : uploading ? (
-                      '照片上传中…'
-                    ) : (
-                      '保存'
-                    )}
-                  </button>
                 </div>
               </motion.div>
             </motion.div>
@@ -698,7 +743,7 @@ export default function Gallery() {
                 initial={{ scale: 0.9 }}
                 animate={{ scale: 1 }}
                 exit={{ scale: 0.9 }}
-                className="bg-white rounded-2xl p-6 w-full max-w-3xl max-h-[90vh] overflow-y-auto"
+                className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-3xl modal-sheet-90 overflow-y-auto"
               >
                 <div className="flex items-center justify-between mb-4">
                   <span className="text-sm text-indigo-600 font-medium">{selectedItem.category}</span>
@@ -719,7 +764,7 @@ export default function Gallery() {
                 {/* 照片区：数量为 0 时给出占位与添加入口 */}
                 <div className="mb-5">
                   {(selectedItem.imageUrls || []).length === 0 ? (
-                    <div className="rounded-xl overflow-hidden h-56 bg-stone-50">
+                    <div className="rounded-xl overflow-hidden aspect-[4/3] bg-stone-50">
                       <ImagePlaceholder
                         variant="detail"
                         onClick={startEdit}
@@ -773,16 +818,12 @@ export default function Gallery() {
                                 <img
                                   src={url}
                                   alt={`${selectedItem.title} - ${index + 1}`}
-                                  className={`w-full object-cover cursor-zoom-in ${
-                                    (selectedItem.imageUrls || []).length === 1 ? 'h-64' : 'h-40'
-                                  }`}
+                                  className="w-full aspect-[4/3] object-cover cursor-zoom-in"
                                   onClick={() => openImageViewer(selectedItem, index)}
                                 />
                               ) : (
                                 <div
-                                  className={`w-full flex items-center justify-center text-stone-300 ${
-                                    (selectedItem.imageUrls || []).length === 1 ? 'h-64' : 'h-40'
-                                  }`}
+                                  className="w-full aspect-[4/3] flex items-center justify-center text-stone-300"
                                 >
                                   <ImageOff size={20} />
                                 </div>
@@ -891,7 +932,7 @@ export default function Gallery() {
                 initial={{ scale: 0.9 }}
                 animate={{ scale: 1 }}
                 exit={{ scale: 0.9 }}
-                className="bg-white rounded-2xl p-6 w-full max-w-md"
+                className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-md modal-sheet-90 overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between mb-4">

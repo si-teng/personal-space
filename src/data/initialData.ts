@@ -1,35 +1,10 @@
-import { UserProfile, Quote, GalleryItem, MoodEntry, MoodTemplate, InventoryItem } from '../types';
+import { UserProfile, GalleryItem, MoodEntry, MoodTemplate, InventoryItem } from '../types';
 
 export const initialProfile: UserProfile = {
   name: '林小语',
   signature: '在平凡的日子里，寻找不平凡的光芒',
   bio: '热爱阅读、摄影与文字记录。相信每一个瞬间都值得被珍藏，每一种情绪都值得被倾听。'
 };
-
-export const initialQuotes: Quote[] = [
-  {
-    id: '1',
-    content: '生活不是等待暴风雨过去，而是学会在雨中跳舞。',
-    author: '维维安·格林',
-    source: '《心灵鸡汤》',
-    createdAt: '2024-01-15T10:30:00Z',
-    tags: ['生活', '励志']
-  },
-  {
-    id: '2',
-    content: '读书的意义，大概就是用生活所感去读书，用读书所得去生活。',
-    author: '杨绛',
-    createdAt: '2024-02-20T14:20:00Z',
-    tags: ['阅读', '人生']
-  },
-  {
-    id: '3',
-    content: '愿你出走半生，归来仍是少年。',
-    author: '孙光曼',
-    createdAt: '2024-03-10T09:15:00Z',
-    tags: ['成长', '初心']
-  }
-];
 
 export const initialGallery: GalleryItem[] = [
   {

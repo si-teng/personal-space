@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Upload, X, Loader2, Star, AlertCircle, ImageOff } from 'lucide-react';
+import { Upload, X, Loader2, Star, AlertCircle, ImageOff, ChevronLeft, ChevronRight } from 'lucide-react';
 import { imageManager } from '../utils/imageManager';
 import { coverAfterRemoval, newMediaId } from '../utils/media';
+import { isHeicFile, isImageCandidate } from '../utils/heic';
 
 interface ImageUploaderProps {
   images: string[];
@@ -31,6 +32,17 @@ interface ImageUploaderProps {
   uploadPrefix?: string;
   /** 上传状态回调：父组件据此禁用保存按钮，避免上传未完成就提交 */
   onUploadingChange?: (uploading: boolean) => void;
+  /**
+   * 是否允许拖拽调整照片顺序。
+   *
+   * 默认关闭：画廊与台账沿用原有「设封面 + 删除」的操作方式。
+   * 日志写作弹窗需要「第一张为封面」的可视化排序，开启后格子可拖拽。
+   */
+  sortable?: boolean;
+  /** 覆盖缩略图网格列数样式（例如单张封面用 grid-cols-1） */
+  gridClassName?: string;
+  /** 照片管理按钮（删除 / 设为封面）常显，便于触屏和编辑日志时直接操作 */
+  alwaysShowActions?: boolean;
 }
 
 /**
@@ -60,14 +72,22 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
   readOnly = false,
   uploadPrefix = 'img',
   onUploadingChange,
+  sortable = false,
+  gridClassName = 'grid-cols-3 sm:grid-cols-4 md:grid-cols-5',
+  alwaysShowActions = false,
 }) => {
   const [isDragging, setIsDragging] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState({ done: 0, total: 0 });
+  /** 本批次是否含 HEIC：转换需要额外几秒，进度文案要说清在做什么 */
+  const [converting, setConverting] = useState(false);
   const [pendingRemoveId, setPendingRemoveId] = useState<string | null>(null);
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [failedIds, setFailedIds] = useState<string[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  /** 拖拽排序：正在拖的格子与当前悬停的格子 */
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const urlsRef = useRef<Record<string, string>>({});
@@ -134,7 +154,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       }
 
       const candidates = Array.from(files)
-        .filter((f) => f.type.startsWith('image/'))
+        .filter((f) => isImageCandidate(f))
         .slice(0, slots);
 
       if (candidates.length === 0) {
@@ -143,11 +163,13 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       }
 
       setUploading(true);
+      setConverting(candidates.some((f) => isHeicFile(f)));
       onUploadingChange?.(true);
       setUploadProgress({ done: 0, total: candidates.length });
 
       const added: string[] = [];
       const failures: string[] = [];
+      let lastError = '';
 
       for (let i = 0; i < candidates.length; i++) {
         const file = candidates[i];
@@ -160,6 +182,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
           onUploaded?.(id);
         } catch (error) {
           failures.push(file.name);
+          lastError = error instanceof Error ? error.message : '';
           console.error('[ImageUploader] 上传失败', file.name, error);
         }
         setUploadProgress({ done: i + 1, total: candidates.length });
@@ -169,12 +192,13 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       if (failures.length > 0) {
         showNotice(
           failures.length === candidates.length
-            ? `上传失败：${failures[0]}${failures.length > 1 ? ` 等 ${failures.length} 个文件` : ''}`
+            ? `上传失败：${lastError || failures[0]}${failures.length > 1 ? `（共 ${failures.length} 个文件）` : ''}`
             : `${failures.length} 个文件上传失败，其余已添加`
         );
       }
 
       setUploading(false);
+      setConverting(false);
       onUploadingChange?.(false);
       setUploadProgress({ done: 0, total: 0 });
     },
@@ -205,6 +229,15 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
     pendingTimer.current = window.setTimeout(() => setPendingRemoveId(null), 2500);
   };
 
+  /** 拖拽排序：把 from 位置的图片移动到 to 位置，其余保持相对顺序 */
+  const moveImage = (from: number, to: number) => {
+    if (from === to || from < 0 || to < 0 || from >= images.length || to >= images.length) return;
+    const next = [...images];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    onChange(next);
+  };
+
   const confirmRemove = (imageId: string) => {
     if (pendingTimer.current !== null) {
       window.clearTimeout(pendingTimer.current);
@@ -227,6 +260,11 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
     const failed = failedIds.includes(imageId);
     const isCover = activeCover === imageId;
     const confirming = pendingRemoveId === imageId;
+    const canSort = sortable && !readOnly && images.length > 1;
+    const isDragTarget = dragOverIndex === index && dragIndex !== null && dragIndex !== index;
+    const actionVisibility = alwaysShowActions
+      ? 'opacity-100'
+      : 'sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100';
 
     return (
       <motion.div
@@ -235,8 +273,58 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
         initial={{ opacity: 0, scale: 0.92 }}
         animate={{ opacity: 1, scale: 1 }}
         exit={{ opacity: 0, scale: 0.92 }}
-        className="relative aspect-square rounded-xl overflow-hidden bg-stone-100 group"
+        className={`relative aspect-[4/3] rounded-xl overflow-hidden bg-stone-100 group ${
+          canSort ? 'cursor-move' : ''
+        } ${isDragTarget ? 'ring-2 ring-indigo-500' : ''} ${dragIndex === index ? 'opacity-60' : ''}`}
       >
+        {/*
+          HTML5 拖放属性挂在内层普通 div 上：framer-motion 的 motion.div 会把
+          onDragStart 解释成它自己的拖拽手势，类型与行为都和原生拖放冲突。
+        */}
+        <div
+          className="w-full h-full"
+          draggable={canSort}
+          onDragStart={
+            canSort
+              ? (event) => {
+                  // Firefox 不写 dataTransfer 就不会启动拖拽，这里写入序号即可
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', String(index));
+                  setDragIndex(index);
+                }
+              : undefined
+          }
+          onDragOver={
+            canSort
+              ? (event) => {
+                  // 只有内部排序才拦截；外部文件拖入仍交给外层上传逻辑
+                  if (dragIndex === null) return;
+                  event.preventDefault();
+                  setDragOverIndex(index);
+                }
+              : undefined
+          }
+          onDrop={
+            canSort
+              ? (event) => {
+                  if (dragIndex === null) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  moveImage(dragIndex, index);
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                }
+              : undefined
+          }
+          onDragEnd={
+            canSort
+              ? () => {
+                  setDragIndex(null);
+                  setDragOverIndex(null);
+                }
+              : undefined
+          }
+        >
         {failed ? (
           <div className="w-full h-full flex flex-col items-center justify-center gap-1 text-stone-400 bg-stone-50">
             <ImageOff size={20} />
@@ -257,7 +345,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
         )}
 
         {isCover && (
-          <div className="absolute bottom-1.5 left-1.5 px-2 py-0.5 text-[10px] font-medium bg-indigo-600 text-white rounded-full shadow-sm">
+          <div className="absolute bottom-2 left-2 px-2.5 py-1 text-[11px] font-medium bg-indigo-600 text-white rounded-full shadow-sm pointer-events-none">
             封面
           </div>
         )}
@@ -268,13 +356,14 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
               type="button"
               onClick={() => requestRemove(imageId)}
               aria-label={confirming ? '再点一次确认删除' : '删除这张照片'}
-              className={`absolute top-1.5 right-1.5 p-1.5 rounded-full text-white transition-all ${
+              title={confirming ? '再点一次确认删除' : '删除照片'}
+              className={`absolute top-2 right-2 h-7 min-w-[28px] sm:h-8 sm:min-w-[32px] px-1.5 inline-flex items-center justify-center rounded-full text-white shadow-sm transition-all ${actionVisibility} ${
                 confirming
-                  ? 'bg-red-500 opacity-100 scale-110'
-                  : 'bg-stone-900/60 sm:opacity-0 sm:group-hover:opacity-100'
+                  ? 'bg-red-500 opacity-100 scale-105'
+                  : 'bg-stone-900/70 hover:bg-red-600 active:scale-95'
               }`}
             >
-              {confirming ? <span className="text-[10px] px-0.5">确认</span> : <X size={14} />}
+              {confirming ? <span className="text-[11px] font-medium">确认</span> : <X size={16} strokeWidth={2.4} />}
             </button>
 
             {!isCover && images.length > 1 && onCoverChange && (
@@ -283,13 +372,44 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
                 onClick={() => onCoverChange(imageId)}
                 aria-label="设为封面"
                 title="设为封面"
-                className="absolute top-1.5 left-1.5 p-1.5 rounded-full bg-stone-900/60 text-white sm:opacity-0 sm:group-hover:opacity-100 transition-opacity hover:bg-indigo-600"
+                className={`absolute top-2 left-2 h-7 w-7 sm:h-8 sm:w-8 inline-flex items-center justify-center rounded-full bg-stone-900/70 text-white shadow-sm transition-all hover:bg-indigo-600 active:scale-95 ${actionVisibility}`}
               >
-                <Star size={13} />
+                <Star size={16} strokeWidth={2.2} />
               </button>
+            )}
+
+            {/* 触屏没有 HTML5 拖拽：排序模式下提供左右移动按钮 */}
+            {canSort && (
+              <span className="absolute bottom-2 right-2 flex gap-1.5 sm:hidden">
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    moveImage(index, index - 1);
+                  }}
+                  disabled={index === 0}
+                  aria-label={`将第 ${index + 1} 张图片前移`}
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg bg-stone-900/70 text-white shadow-sm disabled:opacity-30"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    moveImage(index, index + 1);
+                  }}
+                  disabled={index === images.length - 1}
+                  aria-label={`将第 ${index + 1} 张图片后移`}
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg bg-stone-900/70 text-white shadow-sm disabled:opacity-30"
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </span>
             )}
           </>
         )}
+        </div>
       </motion.div>
     );
   };
@@ -332,8 +452,11 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
             <>
               <Loader2 className="w-7 h-7 text-indigo-500 animate-spin" />
               <span className="text-xs text-stone-500">
-                正在上传 {uploadProgress.done}/{uploadProgress.total}
+                {converting ? '正在转换并上传' : '正在上传'} {uploadProgress.done}/{uploadProgress.total}
               </span>
+              {converting && (
+                <span className="text-[11px] text-stone-400">HEIC 会先转为 JPG，大图约需数秒</span>
+              )}
             </>
           ) : (
             <>
@@ -346,7 +469,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2.5">
+        <div className={`grid ${gridClassName} gap-2.5`}>
           <AnimatePresence initial={false}>{images.map((id, i) => renderCell(id, i))}</AnimatePresence>
 
           {canAddMore && (
@@ -362,7 +485,7 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
                 e.preventDefault();
                 setIsDragging(false);
               }}
-              className={`relative aspect-square rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
+              className={`relative aspect-[4/3] rounded-xl border-2 border-dashed flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors ${
                 isDragging
                   ? 'border-indigo-400 bg-indigo-50'
                   : 'border-stone-300 bg-stone-50 hover:border-indigo-300 hover:bg-indigo-50/40'
@@ -388,7 +511,13 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
 
       {!readOnly && (
         <div className="mt-2 flex items-center justify-between text-[11px] text-stone-400">
-          <span>{images.length > 1 ? '角标为封面的那张会显示在列表里；可点星标更换' : '\u00A0'}</span>
+          <span>
+            {images.length > 1
+              ? sortable
+                ? '拖拽可调整顺序，第一张为封面；也可点星标直接设为封面'
+                : '角标为封面的那张会显示在列表里；可点星标更换'
+              : '\u00A0'}
+          </span>
           <span>
             {images.length} / {maxImages}
           </span>
@@ -398,7 +527,8 @@ export const ImageUploader: React.FC<ImageUploaderProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        // 显式列出 HEIC：部分桌面浏览器不会把它归到 image/* 里
+        accept="image/*,.heic,.heif,.hif"
         multiple
         className="hidden"
         onChange={(e) => {

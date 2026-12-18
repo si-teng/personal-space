@@ -279,7 +279,7 @@ export default function LoginPage(): JSX.Element {
   };
 
   return (
-    <div className="min-h-screen bg-warm-white flex items-center justify-center px-4 py-10">
+    <div className="min-h-screen app-shell flex items-center justify-center px-4 py-10">
       <div className="w-full max-w-sm">
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-indigo-50 mb-4">

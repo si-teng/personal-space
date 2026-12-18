@@ -1,11 +1,10 @@
 import React from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Home, Quote, Image, BookHeart, Package } from 'lucide-react';
+import { Home, Image, BookHeart, Package } from 'lucide-react';
 
 const navItems = [
   { path: '/', icon: Home, label: '首页' },
-  { path: '/quotes', icon: Quote, label: '语录' },
   { path: '/gallery', icon: Image, label: '作品' },
   { path: '/mood', icon: BookHeart, label: '情绪' },
   { path: '/inventory', icon: Package, label: '物品' },

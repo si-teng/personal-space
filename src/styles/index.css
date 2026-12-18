@@ -2,19 +2,363 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * ============================================================================
+ * 五套主题（CSS 变量皮肤系统）
+ * ============================================================================
+ * 页面组件只写 Tailwind 语义类（stone / indigo / white / warm-white），
+ * tailwind.config.js 把它们指向这里的变量，切换 html[data-theme] 即可整站换肤。
+ * 变量统一使用「R G B」三元组，便于 bg-white/90 这类透明度写法继续生效。
+ *
+ * 主题：
+ *   classic 晨白（默认，原版暖白 + 靛蓝）
+ *   paper   晨笺（纸感手账，陶土橘 + 宋体标题）
+ *   fjord   雾屿（冷调极简，峡湾蓝 + 全无衬线）
+ *   moss    苔庭（自然有机，苔绿 + 大圆角）
+ *   night   夜航（夜间，墨夜底 + 琥珀金）
+ */
+
+:root,
+[data-theme="classic"] {
+  --c-bg: 250 249 247;
+  --c-surface: 255 255 255;
+  --c-subtle: 245 245 244;
+  --c-border: 231 229 228;
+  --c-border-strong: 214 211 209;
+  --c-muted: 168 162 158;
+  --c-ink-3: 120 113 108;
+  --c-ink-2: 87 83 78;
+  --c-ink-2-strong: 68 64 60;
+  --c-ink: 41 37 36;
+  --c-ink-strong: 28 25 23;
+  --c-accent: 99 102 241;
+  --c-accent-strong: 79 70 229;
+  --c-accent-hover: 67 56 202;
+  --c-accent-deep: 55 48 163;
+  --c-accent-soft: 224 231 255;
+  --c-accent-soft-2: 238 242 255;
+  --c-accent-border: 199 210 254;
+  --c-accent-border-strong: 165 180 252;
+  --c-accent-muted: 129 140 248;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Roboto', sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'PingFang SC', sans-serif;
+  --bg-glow: none;
+  --fab-bg: 28 25 23;
+  --fab-ink: 255 255 255;
+  --fab-shadow: 0 10px 25px -5px rgb(28 25 23 / 0.35);
+  /* 长期事项：内容分类专属色（浅色主题共用一套柔和色板） */
+  --c-cat-amber-soft: 254 243 199;
+  --c-cat-amber-ink: 146 64 14;
+  --c-cat-amber-dot: 245 158 11;
+  --c-cat-green-soft: 209 250 229;
+  --c-cat-green-ink: 4 120 87;
+  --c-cat-green-dot: 16 185 129;
+  --c-cat-sky-soft: 224 242 254;
+  --c-cat-sky-ink: 3 105 161;
+  --c-cat-sky-dot: 14 165 233;
+  --c-cat-violet-soft: 237 233 254;
+  --c-cat-violet-ink: 109 40 217;
+  --c-cat-violet-dot: 139 92 246;
+  --c-cat-rose-soft: 255 228 230;
+  --c-cat-rose-ink: 190 18 60;
+  --c-cat-rose-dot: 244 63 94;
+}
+
+/* 01 晨笺 · Morning Paper */
+[data-theme="paper"] {
+  --c-bg: 245 240 230;
+  --c-surface: 255 253 248;
+  --c-subtle: 240 233 219;
+  --c-border: 230 221 204;
+  --c-border-strong: 210 197 173;
+  --c-muted: 133 123 107;
+  --c-ink-3: 110 101 87;
+  --c-ink-2: 86 78 67;
+  --c-ink-2-strong: 63 56 47;
+  --c-ink: 42 36 29;
+  --c-ink-strong: 31 26 20;
+  --c-accent: 166 90 56;
+  --c-accent-strong: 166 90 56;
+  --c-accent-hover: 138 69 39;
+  --c-accent-deep: 110 54 30;
+  --c-accent-soft: 242 225 211;
+  --c-accent-soft-2: 248 237 227;
+  --c-accent-border: 228 201 180;
+  --c-accent-border-strong: 212 174 145;
+  --c-accent-muted: 189 124 87;
+  --radius-lg: 10px;
+  --radius-xl: 13px;
+  --radius-2xl: 16px;
+  --font-display: 'Songti SC', 'Noto Serif SC', 'STSong', Georgia, serif;
+  --font-body: 'PingFang SC', 'Hiragino Sans GB', -apple-system, 'Inter', sans-serif;
+  --bg-glow:
+    radial-gradient(1000px 460px at 88% -12%, rgba(196, 132, 86, 0.16), transparent 62%),
+    radial-gradient(760px 420px at -8% 12%, rgba(210, 180, 130, 0.18), transparent 60%);
+  --fab-bg: 166 90 56;
+  --fab-ink: 255 249 241;
+  --fab-shadow: 0 10px 22px -6px rgba(140, 74, 40, 0.45);
+}
+
+/* 02 雾屿 · Fjord Mist */
+[data-theme="fjord"] {
+  --c-bg: 241 244 245;
+  --c-surface: 255 255 255;
+  --c-subtle: 245 248 249;
+  --c-border: 225 232 236;
+  --c-border-strong: 199 212 220;
+  --c-muted: 111 128 144;
+  --c-ink-3: 94 113 129;
+  --c-ink-2: 59 75 88;
+  --c-ink-2-strong: 44 58 69;
+  --c-ink: 22 35 44;
+  --c-ink-strong: 16 27 34;
+  --c-accent: 46 93 123;
+  --c-accent-strong: 46 93 123;
+  --c-accent-hover: 35 76 102;
+  --c-accent-deep: 27 62 84;
+  --c-accent-soft: 227 238 244;
+  --c-accent-soft-2: 236 243 248;
+  --c-accent-border: 199 220 232;
+  --c-accent-border-strong: 169 198 216;
+  --c-accent-muted: 94 140 168;
+  --radius-lg: 8px;
+  --radius-xl: 10px;
+  --radius-2xl: 12px;
+  --font-display: -apple-system, 'SF Pro Display', 'PingFang SC', 'Inter', sans-serif;
+  --font-body: -apple-system, 'SF Pro Text', 'PingFang SC', 'Inter', sans-serif;
+  --bg-glow:
+    radial-gradient(900px 380px at 78% -18%, rgba(122, 162, 186, 0.20), transparent 62%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.5), transparent 32%);
+  --fab-bg: 46 93 123;
+  --fab-ink: 247 251 253;
+  --fab-shadow: 0 10px 24px -8px rgba(46, 93, 123, 0.5);
+}
+
+/* 03 苔庭 · Moss Garden */
+[data-theme="moss"] {
+  --c-bg: 238 234 224;
+  --c-surface: 250 248 241;
+  --c-subtle: 241 238 225;
+  --c-border: 221 215 197;
+  --c-border-strong: 200 193 171;
+  --c-muted: 115 122 107;
+  --c-ink-3: 98 106 92;
+  --c-ink-2: 76 84 73;
+  --c-ink-2-strong: 58 66 55;
+  --c-ink: 38 46 39;
+  --c-ink-strong: 29 36 30;
+  --c-accent: 76 95 63;
+  --c-accent-strong: 76 95 63;
+  --c-accent-hover: 58 74 47;
+  --c-accent-deep: 45 58 36;
+  --c-accent-soft: 227 231 213;
+  --c-accent-soft-2: 237 240 227;
+  --c-accent-border: 203 211 183;
+  --c-accent-border-strong: 174 185 152;
+  --c-accent-muted: 122 143 104;
+  --radius-lg: 10px;
+  --radius-xl: 15px;
+  --radius-2xl: 20px;
+  --font-display: 'Songti SC', 'Noto Serif SC', 'STSong', Georgia, serif;
+  --font-body: 'PingFang SC', 'Hiragino Sans GB', -apple-system, 'Inter', sans-serif;
+  --bg-glow:
+    radial-gradient(900px 420px at 86% -10%, rgba(140, 158, 108, 0.24), transparent 60%),
+    radial-gradient(700px 380px at -6% 32%, rgba(190, 156, 112, 0.18), transparent 62%);
+  --fab-bg: 76 95 63;
+  --fab-ink: 248 246 238;
+  --fab-shadow: 0 12px 26px -8px rgba(60, 80, 45, 0.45);
+}
+
+/* 04 夜航 · Night Flight */
+[data-theme="night"] {
+  --c-bg: 13 16 21;
+  --c-surface: 21 26 33;
+  --c-subtle: 27 33 42;
+  --c-border: 37 45 57;
+  --c-border-strong: 53 64 78;
+  --c-muted: 135 145 160;
+  --c-ink-3: 154 166 182;
+  --c-ink-2: 191 185 173;
+  --c-ink-2-strong: 211 206 193;
+  --c-ink: 237 232 220;
+  --c-ink-strong: 8 11 15;
+  --c-accent: 224 176 102;
+  --c-accent-strong: 217 166 83;
+  --c-accent-hover: 231 188 120;
+  --c-accent-deep: 240 203 146;
+  --c-accent-soft: 42 34 22;
+  --c-accent-soft-2: 30 26 19;
+  --c-accent-border: 74 59 34;
+  --c-accent-border-strong: 107 85 48;
+  --c-accent-muted: 180 138 69;
+  --radius-lg: 9px;
+  --radius-xl: 12px;
+  --radius-2xl: 14px;
+  --font-display: 'Songti SC', 'Noto Serif SC', 'STSong', Georgia, serif;
+  --font-body: 'PingFang SC', 'Hiragino Sans GB', -apple-system, 'Inter', sans-serif;
+  --bg-glow:
+    radial-gradient(1000px 460px at 82% -14%, rgba(217, 166, 83, 0.11), transparent 60%),
+    radial-gradient(700px 380px at 4% 112%, rgba(88, 120, 160, 0.10), transparent 60%);
+  --fab-bg: 217 166 83;
+  --fab-ink: 27 20 9;
+  --fab-shadow: 0 12px 28px -6px rgba(217, 166, 83, 0.35), 0 0 0 6px rgba(217, 166, 83, 0.08);
+  /* 长期事项：夜间分类色降噪（深底 + 提亮文字） */
+  --c-cat-amber-soft: 58 44 22;
+  --c-cat-amber-ink: 240 196 118;
+  --c-cat-amber-dot: 230 172 84;
+  --c-cat-green-soft: 22 48 39;
+  --c-cat-green-ink: 112 212 172;
+  --c-cat-green-dot: 74 190 146;
+  --c-cat-sky-soft: 20 42 56;
+  --c-cat-sky-ink: 128 200 242;
+  --c-cat-sky-dot: 86 176 222;
+  --c-cat-violet-soft: 40 32 62;
+  --c-cat-violet-ink: 192 168 250;
+  --c-cat-violet-dot: 158 132 236;
+  --c-cat-rose-soft: 58 26 33;
+  --c-cat-rose-ink: 250 172 186;
+  --c-cat-rose-dot: 240 120 142;
+  color-scheme: dark;
+}
+
 * {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
 }
 
+html {
+  background-color: rgb(var(--c-bg));
+}
+
 body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', sans-serif;
+  font-family: var(--font-body);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #faf9f7;
-  color: #374151;
+  background-color: rgb(var(--c-bg));
+  color: rgb(var(--c-ink));
+  transition: background-color 0.22s ease, color 0.22s ease;
 }
+
+h1, h2, h3 {
+  font-family: var(--font-display);
+}
+
+/* 带主题底纹的整页容器：背景色 + 各主题的柔和光晕 */
+.app-shell {
+  background-color: rgb(var(--c-bg));
+  background-image: var(--bg-glow, none);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+  transition: background-color 0.22s ease;
+}
+
+/* 大图查看器固定为深色观影环境：在内部把中性色变量锁定为深色石板灰，
+   不受「夜航」等主题的浅色文字变量影响（否则按钮与文字会反转）。 */
+.viewer-dark {
+  --c-subtle: 231 229 228;
+  --c-border: 87 83 78;
+  --c-border-strong: 214 211 209;
+  --c-muted: 168 162 158;
+  --c-ink-3: 120 113 108;
+  --c-ink-2: 87 83 78;
+  --c-ink-2-strong: 68 64 60;
+  --c-ink: 41 37 36;
+  --c-ink-strong: 28 25 23;
+}
+
+/* 日志页右下角悬浮写日志按钮：随主题取色 */
+.fab-accent {
+  background-color: rgb(var(--c-fab-bg));
+  color: rgb(var(--c-fab-ink));
+  box-shadow: var(--fab-shadow);
+  transition: filter 0.18s ease, transform 0.18s ease;
+}
+.fab-accent:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+/*
+ * 夜间主题下的状态色（红/绿/黄/蓝等）降噪：
+ * 这些颜色大多用于提示条、删除按钮和标签，浅色底在深色页面上会格外刺眼，
+ * 统一改为半透明深底 + 提亮文字。
+ */
+[data-theme="night"] .bg-red-50 { background-color: rgb(239 68 68 / 0.12); }
+[data-theme="night"] .bg-red-50\/40 { background-color: rgb(239 68 68 / 0.08); }
+[data-theme="night"] .text-red-600 { color: #F29B9B; }
+[data-theme="night"] .text-red-500 { color: #F08A8A; }
+[data-theme="night"] .border-red-100,
+[data-theme="night"] .border-red-200,
+[data-theme="night"] .border-red-300 { border-color: rgb(239 68 68 / 0.28); }
+[data-theme="night"] .hover\:bg-red-50:hover { background-color: rgb(239 68 68 / 0.16); }
+
+[data-theme="night"] .bg-amber-50 { background-color: rgb(217 166 83 / 0.12); }
+[data-theme="night"] .text-amber-600,
+[data-theme="night"] .text-amber-700,
+[data-theme="night"] .text-amber-800 { color: #E7BC78; }
+[data-theme="night"] .border-amber-200 { border-color: rgb(217 166 83 / 0.28); }
+
+[data-theme="night"] .bg-emerald-50,
+[data-theme="night"] .bg-green-50 { background-color: rgb(52 211 153 / 0.10); }
+[data-theme="night"] .text-emerald-700,
+[data-theme="night"] .text-emerald-600,
+[data-theme="night"] .text-emerald-800,
+[data-theme="night"] .text-green-600,
+[data-theme="night"] .text-green-700 { color: #7FD6B0; }
+[data-theme="night"] .border-emerald-100,
+[data-theme="night"] .border-emerald-200 { border-color: rgb(52 211 153 / 0.25); }
+
+[data-theme="night"] .bg-sky-50,
+[data-theme="night"] .bg-sky-100 { background-color: rgb(56 189 248 / 0.10); }
+[data-theme="night"] .text-sky-700,
+[data-theme="night"] .text-sky-800,
+[data-theme="night"] .text-sky-900 { color: #8FD3F4; }
+[data-theme="night"] .border-sky-100,
+[data-theme="night"] .border-sky-200 { border-color: rgb(56 189 248 / 0.25); }
+
+[data-theme="night"] .bg-violet-50,
+[data-theme="night"] .bg-purple-50 { background-color: rgb(167 139 250 / 0.10); }
+[data-theme="night"] .text-violet-700,
+[data-theme="night"] .text-violet-800,
+[data-theme="night"] .text-purple-600,
+[data-theme="night"] .text-purple-700 { color: #C4B5FD; }
+[data-theme="night"] .border-violet-200 { border-color: rgb(167 139 250 / 0.25); }
+
+[data-theme="night"] .bg-rose-50,
+[data-theme="night"] .bg-pink-50 { background-color: rgb(244 114 182 / 0.10); }
+[data-theme="night"] .text-rose-700,
+[data-theme="night"] .text-rose-800,
+[data-theme="night"] .text-pink-700,
+[data-theme="night"] .text-pink-800 { color: #F2A9C8; }
+[data-theme="night"] .border-rose-200,
+[data-theme="night"] .border-pink-200 { border-color: rgb(244 114 182 / 0.25); }
+
+[data-theme="night"] .bg-teal-50 { background-color: rgb(45 212 191 / 0.10); }
+[data-theme="night"] .text-teal-700,
+[data-theme="night"] .text-teal-800 { color: #7FE0D0; }
+[data-theme="night"] .border-teal-200 { border-color: rgb(45 212 191 / 0.25); }
+
+[data-theme="night"] .bg-orange-50 { background-color: rgb(251 146 60 / 0.10); }
+[data-theme="night"] .text-orange-700,
+[data-theme="night"] .text-orange-800 { color: #F5B787; }
+[data-theme="night"] .border-orange-200 { border-color: rgb(251 146 60 / 0.25); }
+
+[data-theme="night"] .bg-blue-50 { background-color: rgb(96 165 250 / 0.10); }
+[data-theme="night"] .text-blue-700 { color: #93C5FD; }
+
+[data-theme="night"] .bg-gray-50,
+[data-theme="night"] .bg-gray-100 { background-color: rgb(255 255 255 / 0.05); }
+[data-theme="night"] .border-gray-100,
+[data-theme="night"] .border-gray-200 { border-color: rgb(var(--c-border)); }
+[data-theme="night"] .text-gray-400 { color: rgb(var(--c-muted)); }
+[data-theme="night"] .text-gray-500,
+[data-theme="night"] .text-gray-600 { color: rgb(var(--c-ink-2)); }
+[data-theme="night"] .text-gray-700,
+[data-theme="night"] .text-gray-800 { color: rgb(var(--c-ink)); }
 
 /* Custom scrollbar */
 .scrollbar-thin::-webkit-scrollbar {
@@ -39,7 +383,8 @@ body {
 /* ProseMirror editor styles */
 .ProseMirror {
   outline: none;
-  min-height: 200px;
+  min-height: 240px;
+  line-height: 1.75;
 }
 
 .ProseMirror p.is-editor-empty:first-child::before {
@@ -50,6 +395,86 @@ body {
   height: 0;
 }
 
+/*
+ * 富文本排版（.prose）
+ *
+ * 项目没有安装 @tailwindcss/typography，此前各处的 `prose prose-sm` 只是空类名，
+ * 导致编辑器里的列表（无序/有序）没有圆点、没有缩进，看起来像「按钮没反应」。
+ * 这里手写展示区与编辑区共用的基础排版规则，全部只作用于 .prose 内部。
+ */
+.prose p {
+  margin: 0.45em 0;
+  line-height: 1.75;
+}
+.prose p:first-child {
+  margin-top: 0;
+}
+.prose p:last-child {
+  margin-bottom: 0;
+}
+.prose ul,
+.prose ol {
+  margin: 0.55em 0;
+  padding-left: 1.6em;
+}
+.prose ul {
+  list-style: disc outside;
+}
+.prose ol {
+  list-style: decimal outside;
+}
+.prose li {
+  margin: 0.25em 0;
+  line-height: 1.7;
+}
+.prose li::marker {
+  color: #a8a29e;
+}
+.prose li > p {
+  margin: 0;
+}
+.prose ul ul {
+  list-style-type: circle;
+  margin: 0.15em 0;
+}
+.prose strong {
+  font-weight: 700;
+}
+.prose em {
+  font-style: italic;
+}
+.prose u {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose blockquote {
+  border-left: 3px solid #e7e5e4;
+  padding-left: 0.8em;
+  margin: 0.6em 0;
+  color: #78716c;
+}
+.prose code {
+  background: #f5f5f4;
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  font-size: 0.9em;
+}
+.prose h1,
+.prose h2,
+.prose h3 {
+  font-weight: 600;
+  margin: 0.6em 0 0.3em;
+}
+.prose h1 {
+  font-size: 1.3em;
+}
+.prose h2 {
+  font-size: 1.15em;
+}
+.prose h3 {
+  font-size: 1.05em;
+}
+
 /* Animation utilities */
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(10px); }
@@ -58,4 +483,27 @@ body {
 
 .animate-fade-in {
   animation: fadeIn 0.3s ease-out forwards;
+}
+
+/* ===== 移动端适配 ===== */
+/* 支持 dvh 的浏览器按动态视口高度限制弹窗，避免手机地址栏遮挡底部按钮 */
+.modal-sheet-88 { max-height: 88vh; max-height: 88dvh; }
+.modal-sheet-90 { max-height: 90vh; max-height: 90dvh; }
+.modal-sheet-92 { max-height: 92vh; max-height: 92dvh; }
+
+/* 悬浮按钮避让 iPhone 底部安全区 */
+.fab-bottom { bottom: calc(1.5rem + env(safe-area-inset-bottom)); }
+@media (min-width: 640px) {
+  .fab-bottom { bottom: calc(2rem + env(safe-area-inset-bottom)); }
+}
+
+@media (max-width: 767px) {
+  html { -webkit-text-size-adjust: 100%; }
+  body { -webkit-tap-highlight-color: transparent; }
+  /* iOS Safari 聚焦小于 16px 的输入框会自动放大页面，统一提升到 16px 防止缩放 */
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
 }

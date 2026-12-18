@@ -10,7 +10,9 @@ module.exports = (env, argv) => {
     output: {
       // 输出到 docs/：既供 GitHub Pages 使用，也是 WorkBuddy 站点的静态根目录
       path: path.resolve(__dirname, 'docs'),
-      filename: 'bundle.js',
+      // 文件名带内容哈希：静态站对 JS 没有强缓存头，浏览器会按自身策略缓存，
+      // 固定文件名（bundle.js）会让老访客在发布后仍跑旧代码。带哈希即天然破缓存。
+      filename: 'bundle.[contenthash:8].js',
       publicPath: './'
     },
     module: {
@@ -64,7 +66,14 @@ module.exports = (env, argv) => {
       ]
     },
     resolve: {
-      extensions: ['.mjs', '.ts', '.tsx', '.js', '.jsx']
+      extensions: ['.mjs', '.ts', '.tsx', '.js', '.jsx'],
+      // libheif 的 Emscripten 胶水层同时带有 Node 分支（fs/path/crypto）。
+      // 浏览器构建里把这些内置模块置空，运行时会走 fetch + WebAssembly 分支。
+      fallback: {
+        fs: false,
+        path: false,
+        crypto: false,
+      },
     },
     devServer: {
       port: 3266,

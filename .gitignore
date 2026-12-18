@@ -110,3 +110,9 @@ obj/
 outputs/
 .plan/
 skills/
+
+# 本地设计稿 / 需求原型产物（不入库）
+output/
+.longterm-design/
+.req-mock/
+.theme-design/

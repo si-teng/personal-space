@@ -37,6 +37,31 @@ export async function fetchOwnerUid(): Promise<string | null> {
   }
 }
 
+/** 当前账号的微信绑定状态：primary=主账号已绑定，linked=当前即为被绑定的微信账号，none=未绑定。 */
+export type LinkStatus = 'primary' | 'linked' | 'none';
+
+export async function fetchLinkStatus(): Promise<LinkStatus | null> {
+  try {
+    const { data, error } = await db.rpc('link_status');
+    if (error) return null;
+    const status = unwrap(data);
+    return status === 'primary' || status === 'linked' || status === 'none' ? status : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 解除当前账号的微信绑定（主账号解绑会释放微信账号，微信账号解绑会退出共享数据）。 */
+export async function unlinkWechat(): Promise<{ ok: boolean; error: string | null }> {
+  try {
+    const { data, error } = await db.rpc('unlink_account');
+    if (error) return { ok: false, error: error.message };
+    return { ok: unwrap(data) === 'ok', error: unwrap(data) === 'ok' ? null : '解绑失败，请重试' };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : '解绑失败' };
+  }
+}
+
 /** 主账号生成绑定码（6 位，10 分钟有效，一次性）。 */
 export async function createLinkCode(): Promise<{ code: string | null; error: string | null }> {
   try {

@@ -1,39 +1,41 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>个人生活空间</title><link rel="icon" href="assets/网页标签头像2-rounded.svg" type="image/svg+xml"><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" integrity="sha384-..." crossorigin="anonymous"><style>/* 内联样式确保主题色立即生效，避免闪烁 */
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>个人生活空间</title><link rel="icon" href="assets/favicon.svg" type="image/svg+xml"><link rel="icon" href="assets/favicon-32.png" type="image/png" sizes="32x32"><link rel="apple-touch-icon" href="assets/apple-touch-icon.png"><style>/* 首屏兜底底色：React 与主题 CSS 加载前的瞬时背景 */
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
-    }
-    html.light, html.light body {
-      background-color: #ffffff !important;
-      color: #000000;
-    }
-    html.dark, html.dark body {
-      background-color: #1a1a1a !important;
-      color: #ffffff;
-    }</style><script>// 在 React 加载前立即设置主题，避免闪烁
-    (function() {
-      const isInIframe = window.self !== window.top;
-
+      background-color: #faf9f7;
+    }</style><script>// 在 React 加载前按本地缓存主题渲染，避免五套主题切换时首屏闪白
+    (function () {
+      var THEMES = {
+        classic: { bg: '#faf9f7', dark: false },
+        paper:   { bg: '#f5f0e6', dark: false },
+        fjord:   { bg: '#f1f4f5', dark: false },
+        moss:    { bg: '#eeeae0', dark: false },
+        night:   { bg: '#0d1015', dark: true }
+      };
+      function normalize(value) {
+        return value && THEMES[value] ? value : 'classic';
+      }
       function applyThemeToDOM(theme) {
-        document.documentElement.classList.remove('light', 'dark');
-        document.documentElement.classList.add(theme);
-        document.documentElement.setAttribute('data-theme', theme);
+        theme = normalize(theme);
+        var meta = THEMES[theme];
+        var root = document.documentElement;
+        root.classList.remove('light', 'dark');
+        root.classList.add(meta.dark ? 'dark' : 'light');
+        root.setAttribute('data-theme', theme);
+        root.style.colorScheme = meta.dark ? 'dark' : 'light';
+        root.style.backgroundColor = meta.bg;
+        if (document.body) document.body.style.backgroundColor = meta.bg;
       }
 
-      if (isInIframe) {
-        // 监听父窗口主动推送的主题消息
-        window.addEventListener('message', function(event) {
-          if (event.data && typeof event.data.theme === 'string') {
-            const theme = event.data.theme;
-            if (theme === 'light' || theme === 'dark') {
-              applyThemeToDOM(theme);
-            }
-          }
+      var stored = 'classic';
+      try { stored = window.localStorage.getItem('ps_theme') || 'classic'; } catch (e) {}
+      applyThemeToDOM(stored);
+
+      if (window.self !== window.top) {
+        window.addEventListener('message', function (event) {
+          if (event.data && typeof event.data.theme === 'string') applyThemeToDOM(event.data.theme);
         });
-      } else {
-        // 非 iframe 环境，使用默认 light 主题
-        applyThemeToDOM('light');
       }
-    })();</script></head><body><div id="root"></div><script defer="defer" src="./bundle.js"></script></body></html>
+    })();</script></head><body><div id="root"></div><script defer="defer" src="./bundle.8c79f5d3.js"></script></body></html>

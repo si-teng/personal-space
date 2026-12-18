@@ -1,20 +1,22 @@
 import { motion } from 'framer-motion';
-import { Quote, Image, BookHeart, Package, Camera, Check, X, ImageOff } from 'lucide-react';
+import { Image, BookHeart, Package, Camera, Check, X, ImageOff, Flag } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useEffect, useState, useRef } from 'react';
 import { storage } from '../utils/storage';
 import { imageManager } from '../utils/imageManager';
-import type { UserProfile, Quote as QuoteType, GalleryItem } from '../types';
+import { useThumbRefresh } from '../utils/maintenance';
+import type { UserProfile, GalleryItem } from '../types';
 import { STORAGE_KEYS } from '../types';
 import { ImageViewer } from '../components/ImageViewer';
 import ItemInteractions from '../components/ItemInteractions';
+import { UserAvatar, notifyProfileChanged } from '../components/UserAvatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { deleteMediaQuietly } from '../utils/media';
 
 const modules = [
-  { id: 'quotes', name: '语录', icon: Quote, path: '/quotes', color: 'bg-indigo-50 text-indigo-600 hover:bg-indigo-100' },
   { id: 'gallery', name: '画廊', icon: Image, path: '/gallery', color: 'bg-amber-50 text-amber-600 hover:bg-amber-100' },
   { id: 'mood', name: '日志', icon: BookHeart, path: '/mood', color: 'bg-rose-50 text-rose-600 hover:bg-rose-100' },
+  { id: 'longterm', name: '长期事项', icon: Flag, path: '/longterm', color: 'bg-teal-50 text-teal-700 hover:bg-teal-100' },
   { id: 'inventory', name: '台账', icon: Package, path: '/inventory', color: 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100' },
 ];
 
@@ -24,9 +26,9 @@ function getGridClass(count: number): string {
   return 'grid-cols-3';
 }
 
-function getImageSpanClass(count: number): string {
-  if (count === 1) return 'aspect-[4/3]';
-  return 'aspect-square';
+function getImageSpanClass(_count: number): string {
+  // 全站缩略图统一 4:3，不再按张数切换方图/宽图
+  return 'aspect-[4/3]';
 }
 
 export default function Home() {
@@ -54,6 +56,8 @@ export default function Home() {
   const [viewerIndex, setViewerIndex] = useState(0);
   const [detailItem, setDetailItem] = useState<GalleryItem | null>(null);
   const [confirmCoverReset, setConfirmCoverReset] = useState(false);
+  // 后台补图完成后刷新作品封面用的小图
+  useThumbRefresh((updates) => setGalleryDisplayUrls((prev) => ({ ...prev, ...updates })));
 
   useEffect(() => {
     const saved = storage.get<UserProfile>('personal_space_profile');
@@ -69,19 +73,18 @@ export default function Home() {
     const loadGalleryUrls = async () => {
       const allIds = new Set<string>();
       galleryItems.forEach(item => item.imageUrls?.forEach(id => allIds.add(id)));
-      const entries = await Promise.all(
-        Array.from(allIds).map(async (id) => {
-          try {
-            const [full, display] = await Promise.all([
-              imageManager.getImageUrl(id),
-              imageManager.getDisplayUrl(id),
-            ]);
-            return [id, full || '', display || full || ''] as const;
-          } catch { return [id, '', ''] as const; }
-        })
-      );
-      setGalleryImageUrls(Object.fromEntries(entries.map(([id, full]) => [id, full])));
-      setGalleryDisplayUrls(Object.fromEntries(entries.map(([id, full, display]) => [id, display || full])));
+      // 批量签发：最多 2 次签名请求替代逐张签发
+      const ids = Array.from(allIds);
+      const [fullMap, displayMap] = await Promise.all([
+        imageManager.getImageUrls(ids),
+        imageManager.getDisplayUrls(ids),
+      ]);
+      const displayResolved: Record<string, string> = {};
+      ids.forEach((id) => {
+        displayResolved[id] = displayMap[id] || fullMap[id] || '';
+      });
+      setGalleryImageUrls(fullMap);
+      setGalleryDisplayUrls(displayResolved);
     };
     loadGalleryUrls();
   }, [galleryItems]);
@@ -95,7 +98,12 @@ export default function Home() {
     }
   };
 
-  const saveProfile = (newProfile: UserProfile) => { setProfile(newProfile); storage.set('personal_space_profile', newProfile); };
+  const saveProfile = (newProfile: UserProfile) => {
+    setProfile(newProfile);
+    storage.set('personal_space_profile', newProfile);
+    // 顶部账号栏等常驻区域同步刷新头像与昵称
+    notifyProfileChanged();
+  };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'avatar' | 'cover') => {
     const file = e.target.files?.[0];
@@ -122,10 +130,6 @@ export default function Home() {
   const saveEdit = () => {
     if (editing) {
       saveProfile({ ...profile, [editing]: editValue });
-      if (editing === 'bio' && editValue.trim()) {
-        const quotes = storage.get<QuoteType[]>(STORAGE_KEYS.QUOTES) || [];
-        storage.set(STORAGE_KEYS.QUOTES, [{ id: Date.now().toString(), content: editValue, author: profile.name, createdAt: new Date().toISOString(), tags: ['个人感悟'] }, ...quotes]);
-      }
       setEditing(null);
     }
   };
@@ -192,13 +196,13 @@ export default function Home() {
                 className="relative inline-block cursor-pointer"
                 onClick={() => avatarInputRef.current?.click()}
               >
-                <div className="w-28 h-28 rounded-full ring-4 ring-white/80 shadow-md flex items-center justify-center overflow-hidden mx-auto">
-                  {avatarUrl ? (
-                    <img src={avatarUrl} alt="avatar" className="w-full h-full object-cover" />
-                  ) : (
-                    <span className="text-4xl font-light text-indigo-600">{profile.name.charAt(0)}</span>
-                  )}
-                </div>
+                <UserAvatar
+                  name={profile.name}
+                  avatarUrl={avatarUrl}
+                  size="xl"
+                  alt="avatar"
+                  className="ring-4 ring-white/80 shadow-md"
+                />
                 <div className="absolute bottom-0 right-0 p-1.5 bg-indigo-600 rounded-full">
                   <Camera size={16} className="text-white" />
                 </div>
@@ -230,7 +234,6 @@ export default function Home() {
                 {editing === 'bio' ? (
                   <div className="flex flex-col items-center gap-2">
                     <textarea value={editValue} onChange={(e) => setEditValue(e.target.value)} className="w-full p-3 border border-stone-200 rounded-lg outline-none resize-none text-base" rows={3} />
-                    <p className="text-sm text-stone-400">保存后将自动同步到语录</p>
                     <div className="flex gap-2">
                       <button onClick={saveEdit} className="px-5 py-2 bg-indigo-600 text-white text-base rounded-lg">保存</button>
                       <button onClick={cancelEdit} className="px-5 py-2 border border-stone-200 text-base rounded-lg">取消</button>
@@ -308,13 +311,7 @@ export default function Home() {
                     >
                       {/* 头像 + 昵称 */}
                       <div className="flex items-center gap-3 px-4 md:px-14 pt-10 pb-2">
-                        <div className="w-14 h-14 rounded-full bg-stone-200 flex items-center justify-center overflow-hidden shrink-0">
-                          {avatarUrl ? (
-                            <img src={avatarUrl} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            <span className="text-lg font-medium text-stone-500">{profile.name.charAt(0)}</span>
-                          )}
-                        </div>
+                        <UserAvatar name={profile.name} avatarUrl={avatarUrl} size="lg" />
                         <span className="text-base font-medium text-stone-700">{profile.name}</span>
                       </div>
 
@@ -384,7 +381,7 @@ export default function Home() {
         >
           <motion.div
             initial={{ scale: 0.9 }} animate={{ scale: 1 }} exit={{ scale: 0.9 }}
-            className="bg-white rounded-2xl p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto"
+            className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-2xl modal-sheet-90 overflow-y-auto"
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">
@@ -394,11 +391,11 @@ export default function Home() {
             {getItemImages(detailItem).length > 0 && (
               <div className="mb-6">
                 {getItemImages(detailItem).length === 1 ? (
-                  <img src={getItemFullImages(detailItem)[0]} alt={detailItem.title} className="w-full h-64 object-cover rounded-xl cursor-zoom-in" onClick={(e) => openImageViewer(detailItem, 0, e)} />
+                  <img src={getItemFullImages(detailItem)[0]} alt={detailItem.title} className="w-full aspect-[4/3] object-cover rounded-xl cursor-zoom-in" onClick={(e) => openImageViewer(detailItem, 0, e)} />
                 ) : (
                   <div className={`grid ${getGridClass(getItemImages(detailItem).length)} gap-1.5`}>
                     {getItemImages(detailItem).map((url, idx) => (
-                      <img key={idx} src={url} alt={`${detailItem.title}-${idx + 1}`} className="w-full aspect-square object-cover rounded-xl cursor-zoom-in" onClick={(e) => openImageViewer(detailItem, idx, e)} />
+                      <img key={idx} src={url} alt={`${detailItem.title}-${idx + 1}`} className="w-full aspect-[4/3] object-cover rounded-xl cursor-zoom-in" onClick={(e) => openImageViewer(detailItem, idx, e)} />
                     ))}
                   </div>
                 )}
