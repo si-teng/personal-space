@@ -9,7 +9,7 @@ import {
   ThemePreference,
   applyTheme,
   getStoredLocalTheme,
-  isValidThemeKey,
+  normalizeThemeKey,
   persistLocalTheme,
 } from '../utils/theme';
 
@@ -84,10 +84,19 @@ export function ThemeProvider({ children }: { children: React.ReactNode }): JSX.
     }
 
     const pref = storage.get<ThemePreference>(STORAGE_KEYS.THEME);
-    if (pref && isValidThemeKey(pref.theme)) {
-      setThemeState(pref.theme);
-      applyTheme(pref.theme);
-      persistLocalTheme(pref.theme);
+    // 旧版主题键（paper / fjord / moss）自动迁移到对应的新主题，避免老用户被重置为默认
+    const storedTheme = pref ? normalizeThemeKey(pref.theme) : null;
+    if (pref && storedTheme) {
+      setThemeState(storedTheme);
+      applyTheme(storedTheme);
+      persistLocalTheme(storedTheme);
+      if (storedTheme !== pref.theme) {
+        storage.set<ThemePreference>(STORAGE_KEYS.THEME, {
+          ...pref,
+          theme: storedTheme,
+          updatedAt: new Date().toISOString(),
+        });
+      }
       if (!pref.onboarded) {
         setFirstRun(true);
         setSwitcherOpen(true);

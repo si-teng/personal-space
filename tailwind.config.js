@@ -55,6 +55,9 @@ module.exports = {
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
+        // 标题 / 衬线数字：随主题切换（晨白、靛青为无衬线，松墨/青瓷/绛纸/夜墨为宋体体系）
+        display: ['var(--font-display)'],
+        num: ['var(--font-num)'],
       },
     }
   },

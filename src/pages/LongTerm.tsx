@@ -529,12 +529,11 @@ export default function LongTermPage() {
   );
 
   const renderOverview = () => (
-    <div className="min-h-screen bg-warm-white px-4 sm:px-6 py-6">
+    <div className="min-h-screen bg-warm-white px-4 sm:px-6 pt-8 sm:pt-10 pb-6">
       <div className="max-w-6xl mx-auto">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-3 lg:gap-x-5">
           <div className="min-w-0 flex-1 lg:flex-none">
-            <h1 className="text-2xl sm:text-3xl font-bold text-stone-800">长期事项</h1>
-            <p className="mt-2 text-sm text-stone-500">把耗时较长的事，拆成一页页可以回看的记录。</p>
+            <h1 className="page-title text-2xl sm:text-3xl">长期事项</h1>
           </div>
           {/* 状态筛选：紧邻标题（≥lg 同行，小屏在标题下一行） */}
           <div className="order-3 flex w-full flex-wrap items-center gap-1.5 lg:order-none lg:w-auto" role="group" aria-label="按状态筛选">
@@ -550,14 +549,10 @@ export default function LongTermPage() {
                 type="button"
                 onClick={() => setStatusFilter(tab.key)}
                 aria-pressed={statusFilter === tab.key}
-                className={`inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full text-sm border transition-colors ${
-                  statusFilter === tab.key
-                    ? 'bg-stone-800 text-warm-white border-stone-800 font-medium'
-                    : 'bg-white text-stone-600 border-stone-200 hover:bg-stone-50'
-                }`}
+                className={`chip ${statusFilter === tab.key ? 'is-active' : ''}`}
               >
                 {tab.label}
-                <span className="text-xs opacity-70">{tab.count}</span>
+                <span className="font-num text-[11px] opacity-70">{tab.count}</span>
               </button>
             ))}
           </div>
@@ -812,7 +807,7 @@ export default function LongTermPage() {
   const renderDetail = () => {
     if (!activeMatter) {
       return (
-        <div className="min-h-screen bg-warm-white px-4 sm:px-6 py-6">
+        <div className="min-h-screen bg-warm-white px-4 sm:px-6 pt-8 pb-6">
           <div className="max-w-6xl mx-auto">
             <Link
               to="/longterm"
@@ -839,7 +834,7 @@ export default function LongTermPage() {
     const coverUrl = coverId ? displayUrls[coverId] : '';
 
     return (
-      <div className="min-h-screen bg-warm-white px-4 sm:px-6 py-6 pb-28">
+      <div className="min-h-screen bg-warm-white px-4 sm:px-6 pt-8 pb-28">
         <div className="max-w-6xl mx-auto">
           {/* 面包屑 */}
           <div className="flex items-center gap-1.5 text-sm text-stone-400">
@@ -878,7 +873,7 @@ export default function LongTermPage() {
                   >
                     {matter.icon}
                   </span>
-                  <h1 className="text-lg sm:text-xl font-bold text-stone-800 truncate max-w-full">{matter.name}</h1>
+                  <h1 className="page-title text-lg sm:text-xl truncate max-w-full">{matter.name}</h1>
                   <button
                     type="button"
                     onClick={() => toggleMatterStatus(matter)}

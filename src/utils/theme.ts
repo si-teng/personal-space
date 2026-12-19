@@ -1,6 +1,6 @@
 import { STORAGE_KEYS } from '../types';
 
-export type ThemeKey = 'classic' | 'paper' | 'fjord' | 'moss' | 'night';
+export type ThemeKey = 'classic' | 'pine' | 'celadon' | 'indigo' | 'rouge' | 'night';
 
 export interface ThemeMeta {
   key: ThemeKey;
@@ -14,6 +14,8 @@ export interface ThemeMeta {
   note: string;
   /** 主题卡片色板（用于预览点） */
   swatches: string[];
+  /** 主题徽标文案（可选） */
+  badge?: string;
 }
 
 export const DEFAULT_THEME: ThemeKey = 'classic';
@@ -33,38 +35,54 @@ export const THEMES: ThemeMeta[] = [
     swatches: ['#faf9f7', '#ffffff', '#4f46e5', '#292524'],
   },
   {
-    key: 'paper',
-    name: '晨笺',
-    en: 'Morning Paper',
-    tagline: '纸感手账 · 陶土橘与宋体',
-    note: '仿纸质手账与独立杂志排版，暖调耐看，适合长文与照片混排。',
-    swatches: ['#f5f0e6', '#fffdf8', '#a65a38', '#2a241d'],
+    key: 'pine',
+    name: '松墨',
+    en: 'Pine Ink',
+    tagline: '宣纸暖底 · 松烟墨绿 · 宋体',
+    note: '宣纸暖底、松烟墨绿，宋体标题收束重心；像一本安静的私人札记。',
+    swatches: ['#F1EEE4', '#FAF8F1', '#211E17', '#2E5B4A', '#9E4A33'],
+    badge: '推荐',
   },
   {
-    key: 'fjord',
-    name: '雾屿',
-    en: 'Fjord Mist',
-    tagline: '冷调极简 · 峡湾蓝',
-    note: '全无衬线字体与克制的浅灰蓝，界面安静利落，信息密度更高。',
-    swatches: ['#f1f4f5', '#ffffff', '#2e5d7b', '#16232c'],
+    key: 'celadon',
+    name: '青瓷',
+    en: 'Celadon',
+    tagline: '青瓷灰绿 · 细宋宽字距',
+    note: '青瓷灰绿作底，细宋体 + 宽字距；安静、清爽，适合长时间阅读与整理。',
+    swatches: ['#EDF1EE', '#F9FBF9', '#14231E', '#3D6A60', '#A6553F'],
   },
   {
-    key: 'moss',
-    name: '苔庭',
-    en: 'Moss Garden',
-    tagline: '自然有机 · 苔绿与燕麦',
-    note: '大圆角、柔和标签与陶土色日期，松弛温暖，适合旅行与摄影。',
-    swatches: ['#eeeae0', '#faf8f1', '#4c5f3f', '#262e27'],
+    key: 'indigo',
+    name: '靛青',
+    en: 'Indigo Ink',
+    tagline: '中性纸灰 · 深靛墨蓝 · 无衬线',
+    note: '把高饱和蓝紫换成深靛墨蓝，全无衬线、利落、有编辑杂志的骨感。',
+    swatches: ['#EFF1F3', '#FBFCFD', '#131C26', '#22456B', '#B4553A'],
+  },
+  {
+    key: 'rouge',
+    name: '绛纸',
+    en: 'Rouge Paper',
+    tagline: '粉米纸底 · 绛红 · 藏书印',
+    note: '粉米纸底配绛红，像旧书的扉页与藏书印；温暖但不甜，照片更显气色。',
+    swatches: ['#F4EEE8', '#FCF9F4', '#241B18', '#954639', '#8C3A2D'],
   },
   {
     key: 'night',
-    name: '夜航',
-    en: 'Night Flight',
-    tagline: '夜间沉浸 · 墨夜与琥珀金',
-    note: '带蓝调的墨夜底色配暖象牙白文字，深夜记录不刺眼。',
-    swatches: ['#0d1015', '#151a21', '#d9a653', '#ede8dc'],
+    name: '夜墨',
+    en: 'Night Ink',
+    tagline: '暖黑墨底 · 月白文字 · 青玉',
+    note: '暖黑墨底 + 月白文字 + 青玉点缀；深夜久看不刺眼。',
+    swatches: ['#12110F', '#1B1916', '#EDE6D6', '#A6C6B0', '#D07A5E'],
   },
 ];
+
+/** 旧版主题键 → 新主题键：保留老用户已选的气质方向 */
+const LEGACY_THEME_MAP: Record<string, ThemeKey> = {
+  paper: 'rouge',
+  fjord: 'indigo',
+  moss: 'pine',
+};
 
 export interface ThemePreference {
   theme: ThemeKey;
@@ -77,16 +95,27 @@ export function isValidThemeKey(value: unknown): value is ThemeKey {
   return typeof value === 'string' && THEMES.some((theme) => theme.key === value);
 }
 
+/** 把任意存储值规范化为当前有效主题键（含旧主题迁移）；无效返回 null。 */
+export function normalizeThemeKey(value: unknown): ThemeKey | null {
+  if (isValidThemeKey(value)) return value;
+  if (typeof value === 'string' && LEGACY_THEME_MAP[value]) return LEGACY_THEME_MAP[value];
+  return null;
+}
+
 export function getThemeMeta(key: ThemeKey): ThemeMeta {
   return THEMES.find((theme) => theme.key === key) ?? THEMES[0];
 }
 
-/** 读取本地缓存主题；SSR / 隐私模式下读不到时回落到默认主题。 */
+/** 读取本地缓存主题；旧主题键自动迁移，读不到或非法时回落到默认主题。 */
 export function getStoredLocalTheme(): ThemeKey {
   if (typeof window === 'undefined') return DEFAULT_THEME;
   try {
     const value = window.localStorage.getItem(THEME_LOCAL_KEY);
-    return isValidThemeKey(value) ? value : DEFAULT_THEME;
+    const normalized = normalizeThemeKey(value);
+    if (normalized && normalized !== value) {
+      window.localStorage.setItem(THEME_LOCAL_KEY, normalized);
+    }
+    return normalized ?? DEFAULT_THEME;
   } catch {
     return DEFAULT_THEME;
   }
@@ -108,6 +137,9 @@ export function applyTheme(key: ThemeKey): void {
   root.setAttribute('data-theme', key);
   root.classList.toggle('dark', key === 'night');
   root.style.colorScheme = key === 'night' ? 'dark' : 'light';
+  const meta = getThemeMeta(key);
+  root.style.backgroundColor = meta.swatches[0];
+  if (document.body) document.body.style.backgroundColor = meta.swatches[0];
 }
 
 /** 主题偏好保存到云端的键（与 theme.ts 同处，避免 type-only 循环依赖）。 */

@@ -8,10 +8,16 @@ import {
 } from '../types';
 import { formatMonthLabel, formatTime, getWeekday, stripHtml, toDateKey, toMonthKey, toPlainSummary } from './journal';
 
-/** 事项可选图标（16 个预设） */
+/** 事项可选图标（48 个预设） */
 export const MATTER_ICONS = [
+  // 原 16 个
   '🏔️', '🏃', '📚', '☕', '📷', '🪴', '🎸', '✈️',
   '🎨', '🍳', '💻', '🏠', '🚲', '🎯', '🌱', '📝',
+  // 扩充 32 个：乐器/运动/学习/生活/数码/理财/宠物/自然等
+  '🎹', '🎵', '🎮', '🎬', '📖', '✍️', '🧘', '🏊',
+  '⚽', '🏀', '🏸', '🏓', '🚴', '🧗', '🏕️', '🧳',
+  '🚗', '🎤', '💡', '🔬', '🧠', '💰', '📈', '🛠️',
+  '🍜', '🐶', '🐱', '🌿', '🌻', '🎓', '💼', '🚀',
 ] as const;
 
 export interface MatterColorOption {

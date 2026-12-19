@@ -19,17 +19,22 @@
     }
   </style>
   <script>
-    // 在 React 加载前按本地缓存主题渲染，避免五套主题切换时首屏闪白
+    // 六套主题：在 React 加载前按本地缓存主题渲染，避免切换时首屏闪白
     (function () {
       var THEMES = {
         classic: { bg: '#faf9f7', dark: false },
-        paper:   { bg: '#f5f0e6', dark: false },
-        fjord:   { bg: '#f1f4f5', dark: false },
-        moss:    { bg: '#eeeae0', dark: false },
-        night:   { bg: '#0d1015', dark: true }
+        pine:    { bg: '#f1eee4', dark: false },
+        celadon: { bg: '#edf1ee', dark: false },
+        indigo:  { bg: '#eff1f3', dark: false },
+        rouge:   { bg: '#f4eee8', dark: false },
+        night:   { bg: '#12110f', dark: true }
       };
+      // 旧版主题键迁移：纸感 → 绛纸，冷调 → 靛青，苔绿 → 松墨
+      var LEGACY = { paper: 'rouge', fjord: 'indigo', moss: 'pine' };
       function normalize(value) {
-        return value && THEMES[value] ? value : 'classic';
+        if (value && THEMES[value]) return value;
+        if (value && LEGACY[value]) return LEGACY[value];
+        return 'classic';
       }
       function applyThemeToDOM(theme) {
         theme = normalize(theme);

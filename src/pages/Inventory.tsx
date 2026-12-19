@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Plus, Search, Package, Calendar, DollarSign, FileText, Trash2, Edit2, X, Image as ImageIcon, Link as LinkIcon, Loader2, Archive, Settings, Star, AlertCircle } from 'lucide-react';
+import { Plus, Search, Package, Calendar, DollarSign, FileText, Trash2, Edit2, X, Image as ImageIcon, Link as LinkIcon, Loader2, Archive, Settings, Check, Star, AlertCircle } from 'lucide-react';
 import { InventoryItem } from '../types';
 import { storage } from '../utils/storage';
 import { STORAGE_KEYS } from '../types';
@@ -52,6 +52,8 @@ export default function Inventory() {
   const [editingTag, setEditingTag] = useState<string | null>(null);
   const [editTagName, setEditTagName] = useState('');
   const [newTagName, setNewTagName] = useState('');
+  /** 标签管理内的校验提示（重名 / 空名） */
+  const [tagError, setTagError] = useState('');
   const [showModal, setShowModal] = useState(false);
   const [showDetail, setShowDetail] = useState<InventoryItem | null>(null);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
@@ -390,6 +392,67 @@ export default function Inventory() {
     storage.set(TAG_COLOR_KEY, nextColors);
     if (categoryFilter === tag) setCategoryFilter('');
     if (editingTag === tag) setEditingTag(null);
+    // 正在编辑的物品若选中了被删标签，同步清空选中
+    setFormData((prev) => (prev.category === tag ? { ...prev, category: '' } : prev));
+  };
+
+  /** 新增分类标签：写入颜色表即成为可用分类，并自动选中到当前物品表单 */
+  const addTag = (rawName: string) => {
+    const name = rawName.trim();
+    if (!name) {
+      setTagError('请输入分类名称');
+      return;
+    }
+    if (categories.includes(name)) {
+      setTagError(`分类「${name}」已存在`);
+      return;
+    }
+    const used = new Set(Object.values(tagColors));
+    const available = THEME_COLORS.map((_, i) => i).filter((i) => !used.has(i));
+    const picked = available.length > 0 ? available[0] : 0;
+    const newMap = { ...tagColors, [name]: picked };
+    setTagColors(newMap);
+    storage.set(TAG_COLOR_KEY, newMap);
+    setNewTagName('');
+    setTagError('');
+    setFormData((prev) => ({ ...prev, category: name }));
+  };
+
+  /** 重命名分类标签：同步更新物品条目、颜色表、筛选与表单选中项 */
+  const renameTag = (tag: string, rawName: string) => {
+    const name = rawName.trim();
+    if (name === tag) {
+      setEditingTag(null);
+      setTagError('');
+      return;
+    }
+    if (!name) {
+      setTagError('分类名称不能为空');
+      return;
+    }
+    if (categories.includes(name)) {
+      setTagError(`分类「${name}」已存在`);
+      return;
+    }
+    saveItems(items.map((i) => (i.category === tag ? { ...i, category: name } : i)));
+    const newMap = { ...tagColors, [name]: tagColors[tag] ?? 0 };
+    delete newMap[tag];
+    setTagColors(newMap);
+    storage.set(TAG_COLOR_KEY, newMap);
+    if (categoryFilter === tag) setCategoryFilter(name);
+    setFormData((prev) => (prev.category === tag ? { ...prev, category: name } : prev));
+    setEditingTag(null);
+    setEditTagName('');
+    setTagError('');
+  };
+
+  /** 关闭标签管理弹窗：同时重置编辑与输入状态 */
+  const closeTagManager = () => {
+    setShowTagManager(false);
+    setEditingTag(null);
+    setEditTagName('');
+    setNewTagName('');
+    setTagError('');
   };
 
   const discardSessionUploads = () => {
@@ -456,7 +519,16 @@ export default function Inventory() {
       return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
 
-  const categories = Array.from(new Set(items.map(i => i.category))).sort((a, b) => {
+  /**
+   * 全部分类：已使用的分类 + 标签表里已定义但暂未使用的分类。
+   * 旧实现只从 items 取分类，导致在标签管理里新建的空标签不出现、无法使用。
+   */
+  const categories = Array.from(
+    new Set([
+      ...items.map((i) => i.category).filter(Boolean),
+      ...Object.keys(tagColors).filter(Boolean),
+    ])
+  ).sort((a, b) => {
     if (a === '已退役') return 1;
     if (b === '已退役') return -1;
     return 0; // keep natural order
@@ -542,32 +614,30 @@ export default function Inventory() {
   };
 
   return (
-    <div className="min-h-screen bg-stone-50 px-3 sm:px-6 py-6">
+    <div className="min-h-screen bg-warm-white px-3 sm:px-6 pt-8 sm:pt-10 pb-6">
       <div className="max-w-6xl mx-auto">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-3 mb-6 sm:mb-8 lg:gap-x-5">
           <div className="min-w-0 flex-1 lg:flex-none">
-            <h1 className="text-[22px] sm:text-3xl font-bold text-stone-800 flex items-center gap-2 sm:gap-3 whitespace-nowrap">
+            <h1 className="page-title text-[22px] sm:text-3xl flex items-center gap-2 sm:gap-3 whitespace-nowrap">
               <Package className="w-6 h-6 sm:w-8 sm:h-8 text-indigo-600 shrink-0" />
               物品台账
             </h1>
-            <p className="text-sm sm:text-base text-stone-500 mt-1">管理您的物品，追踪每日均摊成本</p>
           </div>
           {/* 标签筛选：紧邻标题（≥lg 同行，小屏在标题下一行） */}
           <div className="order-3 flex w-full flex-wrap items-center gap-2 lg:order-none lg:w-auto lg:flex-1 lg:min-w-0" role="group" aria-label="按标签筛选">
-            <button onClick={() => setCategoryFilter('')} aria-pressed={!categoryFilter} className={`px-4 py-2 rounded-full text-sm transition-colors ${!categoryFilter ? 'bg-indigo-600 text-white' : 'bg-white text-stone-600 hover:bg-stone-100'}`}>全部</button>
+            <button onClick={() => setCategoryFilter('')} aria-pressed={!categoryFilter} className={`chip ${!categoryFilter ? 'is-active' : ''}`}>全部</button>
             {categories.map(cat => {
               return (
                 <button key={cat} onClick={() => setCategoryFilter(cat)} aria-pressed={categoryFilter === cat}
-                  className={`px-4 py-2 rounded-full text-sm transition-colors ${categoryFilter === cat ? 'bg-indigo-600 text-white' : `bg-white text-stone-600 hover:bg-stone-100`}`}>{cat}</button>
+                  className={`chip ${categoryFilter === cat ? 'is-active' : ''}`}>{cat}</button>
               );
             })}
-            <button onClick={() => setShowTagManager(true)} title="管理标签" aria-label="管理标签" className="p-2 text-stone-400 hover:text-indigo-600 hover:bg-white rounded-lg transition-colors"><Settings size={18} /></button>
           </div>
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button onClick={() => { setShowSearch(!showSearch); if (showSearch) setSearchTerm(''); }} className={`p-2.5 rounded-lg transition shrink-0 ${showSearch ? 'bg-indigo-100 text-indigo-600' : 'text-stone-400 hover:text-stone-600 hover:bg-stone-100'}`} title="搜索物品" aria-label="搜索物品">
               <Search size={18} />
             </button>
-            <button onClick={openAdd} className="flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-2.5 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors text-sm whitespace-nowrap shrink-0">
+            <button onClick={openAdd} className="flex items-center justify-center gap-1.5 px-2.5 sm:px-4 py-2.5 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-colors text-sm font-medium whitespace-nowrap shrink-0">
               <Plus size={18} /> 添加物品
             </button>
           </div>
@@ -875,17 +945,29 @@ export default function Inventory() {
                         </div>
 
                         <div>
-                          <label className="block text-xs font-medium text-stone-500 mb-1.5">物品分类</label>
+                          <div className="flex items-center justify-between mb-1.5">
+                            <label className="text-xs font-medium text-stone-500">物品分类</label>
+                            <button
+                              type="button"
+                              onClick={() => { setTagError(''); setShowTagManager(true); }}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 -mr-1 text-[11px] text-stone-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-md transition-colors"
+                              title="管理分类标签"
+                            >
+                              <Settings size={13} /> 管理分类
+                            </button>
+                          </div>
                           {categories.length > 0 ? (
                             <div className="flex flex-wrap gap-1.5">
                               {categories.map(cat => {
                                 const tc = getTagColorOnly(cat) || THEME_COLORS[0];
+                                const selected = formData.category === cat;
                                 return (
                                   <button
                                     key={cat}
                                     type="button"
-                                    onClick={() => setFormData({ ...formData, category: cat })}
-                                    className={`px-3 py-1.5 text-xs rounded-full border transition-colors ${tc.bg} ${tc.text} ${tc.border} ${formData.category === cat ? 'ring-2 ring-indigo-400' : ''}`}
+                                    aria-pressed={selected}
+                                    onClick={() => setFormData(prev => ({ ...prev, category: selected ? '' : cat }))}
+                                    className={`px-3 py-1.5 text-xs rounded-full border transition-colors ${tc.bg} ${tc.text} ${tc.border} ${selected ? 'ring-2 ring-indigo-400' : 'hover:brightness-95'}`}
                                   >
                                     {cat}
                                   </button>
@@ -893,7 +975,21 @@ export default function Inventory() {
                               })}
                             </div>
                           ) : (
-                            <p className="text-xs text-stone-400">暂无分类标签，请先在页面上方标签管理中新增</p>
+                            <div className="flex items-center justify-between gap-2 rounded-xl border border-dashed border-stone-200 bg-stone-50/60 px-3 py-2">
+                              <span className="text-xs text-stone-400">还没有分类标签</span>
+                              <button
+                                type="button"
+                                onClick={() => { setTagError(''); setShowTagManager(true); }}
+                                className="text-xs font-medium text-indigo-600 hover:text-indigo-700 shrink-0"
+                              >
+                                去新建
+                              </button>
+                            </div>
+                          )}
+                          {formData.category && (
+                            <p className="mt-1.5 text-[11px] text-stone-400">
+                              已选「{formData.category}」，再次点击可取消选择
+                            </p>
                           )}
                         </div>
                       </div>
@@ -1098,50 +1194,118 @@ export default function Inventory() {
           )}
         </AnimatePresence>
 
-        {/* Tag Manager Modal */}
+        {/* Tag Manager Modal：从物品弹窗内打开，层级高于物品弹窗（z-50），低于确认框（z-[70]） */}
         {showTagManager && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={() => { setShowTagManager(false); setEditingTag(null); }}>
-            <div className="bg-white rounded-2xl p-4 sm:p-6 w-full max-w-md max-h-[90vh] overflow-y-auto" onClick={e => e.stopPropagation()}>
-              <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold">管理分类标签</h3>
-                <button onClick={() => { setShowTagManager(false); setEditingTag(null); }} className="p-2 hover:bg-stone-100 rounded-lg"><X size={20} /></button>
+          <div className="fixed inset-0 z-[60] bg-black/45 flex items-center justify-center p-4" onClick={closeTagManager}>
+            <div className="bg-white rounded-2xl w-full max-w-md max-h-[88vh] flex flex-col shadow-2xl overflow-hidden" onClick={e => e.stopPropagation()}>
+              {/* 头部 */}
+              <div className="px-5 pt-5 pb-4 border-b border-stone-100 flex items-start justify-between gap-3 shrink-0">
+                <div className="min-w-0">
+                  <h3 className="text-base font-semibold text-stone-800">管理分类标签</h3>
+                  <p className="mt-1 text-xs text-stone-400 leading-relaxed">
+                    新增、重命名、换色或删除；重命名与删除会自动同步到台账条目。
+                  </p>
+                </div>
+                <button type="button" onClick={closeTagManager} className="p-1.5 rounded-lg text-stone-400 hover:text-stone-600 hover:bg-stone-100 shrink-0" title="关闭">
+                  <X size={18} />
+                </button>
               </div>
-              <div className="space-y-3 mb-4 max-h-64 overflow-y-auto">
-                {categories.map(cat => {
-                  const tc = getTagColorOnly(cat) || THEME_COLORS[0];
-                  return (
-                    <div key={cat} className="flex items-center gap-2">
-                      {editingTag === cat ? (
-                        <>
-                          <input value={editTagName} onChange={e => setEditTagName(e.target.value)}
-                            onKeyDown={e => { if (e.key === 'Enter') { const newName = editTagName.trim(); if (newName && newName !== cat) { const updated = items.map(i => i.category === cat ? { ...i, category: newName } : i); saveItems(updated); const newMap = { ...tagColors, [newName]: tagColors[cat] }; delete newMap[cat]; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); if (categoryFilter === cat) setCategoryFilter(newName); } setEditingTag(null); } if (e.key === 'Escape') setEditingTag(null); }}
-                            className="flex-1 px-3 py-2 border border-indigo-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm" autoFocus />
-                          <button onClick={() => { const newName = editTagName.trim(); if (newName && newName !== cat) { const updated = items.map(i => i.category === cat ? { ...i, category: newName } : i); saveItems(updated); const newMap = { ...tagColors, [newName]: tagColors[cat] }; delete newMap[cat]; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); if (categoryFilter === cat) setCategoryFilter(newName); } setEditingTag(null); }} className="p-1.5 text-green-600 hover:bg-green-50 rounded-lg"><Edit2 size={16} /></button>
-                          <button onClick={() => setEditingTag(null)} className="p-1.5 text-stone-400 hover:bg-stone-100 rounded-lg"><X size={16} /></button>
-                        </>
-                      ) : (
-                        <>
-                          <div className={`w-3 h-3 rounded-full shrink-0 ${tc.dot}`} />
-                          <span className="flex-1 px-3 py-2 bg-stone-50 rounded-lg text-sm">{cat}</span>
-                          <select value={tagColors[cat] ?? 0} onChange={e => { const newMap = { ...tagColors, [cat]: parseInt(e.target.value) }; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); }}
-                            className="text-[10px] border border-stone-200 rounded px-1 py-1 bg-white">
-                            {THEME_COLORS.map((tc, i) => <option key={i} value={i}>{tc.name}</option>)}
-                          </select>
-                          <button onClick={() => { setEditingTag(cat); setEditTagName(cat); }} className="p-1.5 text-stone-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"><Edit2 size={16} /></button>
-                          <button onClick={() => setConfirm({ kind: 'deleteTag', tag: cat, count: items.filter(i => i.category === cat).length })} className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg" title="删除标签"><Trash2 size={16} /></button>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
-                {categories.length === 0 && <p className="text-sm text-stone-400 text-center py-4">暂无标签</p>}
+
+              {/* 标签列表 */}
+              <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-2">
+                {categories.length === 0 ? (
+                  <p className="text-sm text-stone-400 text-center py-6">暂无分类标签，可在下方新增</p>
+                ) : (
+                  categories.map(cat => {
+                    const tc = getTagColorOnly(cat) || THEME_COLORS[0];
+                    const used = items.filter(i => i.category === cat).length;
+                    return (
+                      <div key={cat} className="flex items-center gap-2 rounded-xl border border-stone-100 bg-stone-50/60 px-3 py-2">
+                        {editingTag === cat ? (
+                          <>
+                            <span className={`w-3 h-3 rounded-full shrink-0 ${tc.dot}`} />
+                            <input
+                              value={editTagName}
+                              onChange={e => { setEditTagName(e.target.value); setTagError(''); }}
+                              onKeyDown={e => {
+                                if (e.key === 'Enter') renameTag(cat, editTagName);
+                                if (e.key === 'Escape') { setEditingTag(null); setEditTagName(''); setTagError(''); }
+                              }}
+                              className="flex-1 min-w-0 h-9 px-3 border border-indigo-300 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm bg-white"
+                              autoFocus
+                            />
+                            <button type="button" onClick={() => renameTag(cat, editTagName)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg" title="保存重命名" aria-label="保存重命名">
+                              <Check size={16} />
+                            </button>
+                            <button type="button" onClick={() => { setEditingTag(null); setEditTagName(''); setTagError(''); }} className="p-1.5 text-stone-400 hover:bg-stone-100 rounded-lg" title="取消重命名" aria-label="取消重命名">
+                              <X size={16} />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <span className={`w-3 h-3 rounded-full shrink-0 ${tc.dot}`} />
+                            <span className="flex-1 min-w-0 truncate text-sm text-stone-700">{cat}</span>
+                            <span className="text-[11px] text-stone-400 shrink-0">{used} 条</span>
+                            <select
+                              value={tagColors[cat] ?? 0}
+                              onChange={e => {
+                                const newMap = { ...tagColors, [cat]: parseInt(e.target.value) };
+                                setTagColors(newMap);
+                                storage.set(TAG_COLOR_KEY, newMap);
+                              }}
+                              aria-label={`${cat} 标签颜色`}
+                              className="h-8 text-[11px] border border-stone-200 rounded-lg px-1.5 bg-white text-stone-600 outline-none focus:ring-2 focus:ring-indigo-500"
+                            >
+                              {THEME_COLORS.map((color, i) => <option key={i} value={i}>{color.name}</option>)}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => { setEditingTag(cat); setEditTagName(cat); setTagError(''); }}
+                              className="p-1.5 text-stone-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg"
+                              title="重命名"
+                              aria-label={`重命名分类 ${cat}`}
+                            >
+                              <Edit2 size={15} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirm({ kind: 'deleteTag', tag: cat, count: used })}
+                              className="p-1.5 text-stone-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                              title="删除分类"
+                              aria-label={`删除分类 ${cat}`}
+                            >
+                              <Trash2 size={15} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+                {tagError && <p className="text-xs text-rose-500 pt-0.5">{tagError}</p>}
               </div>
-              <div className="flex items-center gap-2 border-t border-stone-100 pt-4">
-                <input value={newTagName} onChange={e => setNewTagName(e.target.value)}
-                  onKeyDown={e => { if (e.key === 'Enter') { const name = newTagName.trim(); if (name && !categories.includes(name)) { const used = new Set(Object.values(tagColors)); const avail = THEME_COLORS.map((_, i) => i).filter(i => !used.has(i)); const picked = avail.length > 0 ? avail[0] : 0; const newMap = { ...tagColors, [name]: picked }; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); setNewTagName(''); } } }}
-                  placeholder="输入新标签名称" className="flex-1 px-4 py-2 border border-stone-200 rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none text-sm" />
-                <button onClick={() => { const name = newTagName.trim(); if (name && !categories.includes(name)) { const used = new Set(Object.values(tagColors)); const avail = THEME_COLORS.map((_, i) => i).filter(i => !used.has(i)); const picked = avail.length > 0 ? avail[0] : 0; const newMap = { ...tagColors, [name]: picked }; setTagColors(newMap); storage.set(TAG_COLOR_KEY, newMap); setNewTagName(''); } }} disabled={!newTagName.trim()}
-                  className="px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 text-sm">添加</button>
+
+              {/* 新增 */}
+              <div className="px-5 py-4 border-t border-stone-100 shrink-0">
+                <div className="flex items-center gap-2">
+                  <input
+                    value={newTagName}
+                    onChange={e => { setNewTagName(e.target.value); setTagError(''); }}
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addTag(newTagName); } }}
+                    placeholder="输入新分类名称，回车添加"
+                    maxLength={12}
+                    className="flex-1 min-w-0 h-10 px-3 border border-stone-200 rounded-xl focus:ring-2 focus:ring-indigo-500 outline-none text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addTag(newTagName)}
+                    disabled={!newTagName.trim()}
+                    className="h-10 px-4 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-sm font-medium shrink-0"
+                  >
+                    添加
+                  </button>
+                </div>
+                <p className="mt-2 text-[11px] text-stone-400">新增的分类会自动选中到当前物品，修改即时生效。</p>
               </div>
             </div>
           </div>

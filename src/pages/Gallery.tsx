@@ -478,13 +478,13 @@ export default function Gallery() {
   })();
 
   return (
-    <div className="min-h-screen bg-stone-50 px-3 sm:px-6 py-6">
+    <div className="min-h-screen bg-warm-white px-3 sm:px-6 pt-8 sm:pt-10 pb-6">
       <div className="max-w-6xl mx-auto">
-        <div className="flex items-center justify-between mb-8">
-          <h1 className="text-2xl sm:text-3xl font-bold text-stone-800">作品画廊</h1>
+        <div className="flex items-center justify-between gap-3 mb-7">
+          <h1 className="page-title text-2xl sm:text-3xl">作品画廊</h1>
           <button
             onClick={openAdd}
-            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700 transition-colors"
           >
             <Plus size={20} /> 添加作品
           </button>
@@ -496,9 +496,7 @@ export default function Gallery() {
             <button
               key={cat}
               onClick={() => setActiveCategory(cat)}
-              className={`px-4 py-2 rounded-full text-sm transition-colors ${
-                activeCategory === cat ? 'bg-indigo-600 text-white' : 'bg-white text-stone-600 hover:bg-stone-100'
-              }`}
+              className={`chip ${activeCategory === cat ? 'is-active' : ''}`}
             >
               {cat}
             </button>
@@ -521,7 +519,7 @@ export default function Gallery() {
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 onClick={() => openDetail(item)}
-                className="bg-white rounded-2xl overflow-hidden shadow-sm hover:shadow-lg transition-shadow cursor-pointer"
+                className="bg-white rounded-2xl overflow-hidden border border-stone-200 hover:border-stone-300 transition-colors cursor-pointer"
               >
                 <div className="aspect-[4/3] bg-stone-100 relative">
                   {cover.id === null ? (

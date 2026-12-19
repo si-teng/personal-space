@@ -13,12 +13,21 @@ import { UserAvatar, notifyProfileChanged } from '../components/UserAvatar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { deleteMediaQuietly } from '../utils/media';
 
+// 模块入口统一为细线描边 + 主题主色线性图标，避免彩色底块抢注意力
 const modules = [
-  { id: 'gallery', name: '画廊', icon: Image, path: '/gallery', color: 'bg-amber-50 text-amber-600 hover:bg-amber-100' },
-  { id: 'mood', name: '日志', icon: BookHeart, path: '/mood', color: 'bg-rose-50 text-rose-600 hover:bg-rose-100' },
-  { id: 'longterm', name: '长期事项', icon: Flag, path: '/longterm', color: 'bg-teal-50 text-teal-700 hover:bg-teal-100' },
-  { id: 'inventory', name: '台账', icon: Package, path: '/inventory', color: 'bg-emerald-50 text-emerald-600 hover:bg-emerald-100' },
+  { id: 'gallery', name: '画廊', icon: Image, path: '/gallery', color: 'border border-stone-200 bg-white text-indigo-600' },
+  { id: 'mood', name: '日志', icon: BookHeart, path: '/mood', color: 'border border-stone-200 bg-white text-indigo-600' },
+  { id: 'longterm', name: '长期事项', icon: Flag, path: '/longterm', color: 'border border-stone-200 bg-white text-indigo-600' },
+  { id: 'inventory', name: '台账', icon: Package, path: '/inventory', color: 'border border-stone-200 bg-white text-indigo-600' },
 ];
+
+/** 首页卡片日期：由原始 ISO 时间格式化为 2026.12.06，避免直接展示时间串 */
+function formatCardDate(raw: string): string {
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}.${pad(date.getMonth() + 1)}.${pad(date.getDate())}`;
+}
 
 function getGridClass(count: number): string {
   if (count === 1) return 'grid-cols-1';
@@ -172,7 +181,9 @@ export default function Home() {
         <div
           className="absolute inset-0"
           style={{
-            backgroundImage: coverUrl ? `url(${coverUrl})` : 'linear-gradient(to bottom right, #e0e7ff, #fef3c7)',
+            backgroundImage: coverUrl
+              ? `url(${coverUrl})`
+              : 'linear-gradient(160deg, rgb(var(--c-accent-soft)), rgb(var(--c-bg)) 55%, rgb(var(--c-subtle)))',
             backgroundSize: 'cover',
             backgroundPosition: 'center',
           }}
@@ -217,7 +228,7 @@ export default function Home() {
                     <button onClick={cancelEdit} className="p-1 text-red-600"><X size={20} /></button>
                   </div>
                 ) : (
-                  <h1 className="text-2xl font-semibold text-stone-800 cursor-pointer hover:text-indigo-600 transition-colors" onDoubleClick={() => startEdit('name', profile.name)}>{profile.name}</h1>
+                  <h1 className="font-display text-2xl font-semibold text-stone-800 cursor-pointer hover:text-indigo-600 transition-colors tracking-wide" onDoubleClick={() => startEdit('name', profile.name)}>{profile.name}</h1>
                 )}
                 {editing === 'signature' ? (
                   <div className="flex items-center justify-center gap-1 mt-1">
@@ -275,7 +286,7 @@ export default function Home() {
                     className="flex flex-col items-center gap-3 py-4 px-2 rounded-xl hover:bg-stone-50/80 transition-colors"
                   >
                     <div className={`w-14 h-14 rounded-xl ${mod.color} flex items-center justify-center`}>
-                      <mod.icon className="w-7 h-7" />
+                      <mod.icon className="w-6 h-6" strokeWidth={1.6} />
                     </div>
                     <span className="text-sm font-medium text-stone-600">{mod.name}</span>
                   </Link>
@@ -317,10 +328,10 @@ export default function Home() {
 
                       <div className="flex items-center justify-between px-4 md:px-14 pb-3">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="px-2 py-1 bg-indigo-50 text-indigo-600 text-xs rounded-full font-medium shrink-0">{item.category}</span>
+                          <span className="px-2 py-0.5 border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] rounded-lg tracking-wide shrink-0">{item.category}</span>
                           <h3 className="font-semibold text-stone-800 truncate">{item.title}</h3>
                         </div>
-                        <span className="text-xs text-stone-400 shrink-0 ml-2">{item.createdAt}</span>
+                        <span className="font-num text-xs text-stone-400 shrink-0 ml-2">{formatCardDate(item.createdAt)}</span>
                       </div>
 
                       {item.description && (
@@ -385,7 +396,7 @@ export default function Home() {
             onClick={e => e.stopPropagation()}
           >
             <div className="flex items-center justify-between mb-4">
-              <span className="px-2 py-1 bg-indigo-50 text-indigo-600 text-xs rounded-full">{detailItem.category}</span>
+              <span className="px-2 py-0.5 border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] rounded-lg tracking-wide">{detailItem.category}</span>
               <button onClick={() => setDetailItem(null)} className="p-2 hover:bg-stone-100 rounded-lg"><X size={20} /></button>
             </div>
             {getItemImages(detailItem).length > 0 && (

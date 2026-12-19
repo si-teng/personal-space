@@ -46,7 +46,7 @@ export default function ThemeSwitcherModal(): JSX.Element | null {
             </h2>
             <p className="mt-1.5 text-sm text-stone-500 leading-relaxed">
               {firstRun
-                ? '五套主题随时可切换。点击卡片立即预览整站效果，选择会自动保存到账号；之后也可以从右上角头像菜单里的「主题」重新打开。'
+                ? '六套主题随时可切换。点击卡片立即预览整站效果，选择会自动保存到账号；之后也可以从右上角头像菜单里的「主题」重新打开。'
                 : '点击任意主题即可实时预览整站效果，选择会自动保存到账号，并在下次登录时沿用。'}
             </p>
           </div>
@@ -60,8 +60,8 @@ export default function ThemeSwitcherModal(): JSX.Element | null {
           </button>
         </div>
 
-        {/* 五套主题卡片 */}
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3.5 px-4 sm:px-7 pb-4 sm:pb-5">
+        {/* 六套主题卡片：桌面 3 列 × 2 行 */}
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5 px-4 sm:px-7 pb-4 sm:pb-5">
           {THEMES.map((meta) => {
             const active = meta.key === theme;
             return (
@@ -153,14 +153,19 @@ export default function ThemeSwitcherModal(): JSX.Element | null {
                 {/* 主题名称与说明 */}
                 <div className="mt-3 px-0.5">
                   <div className="flex items-center justify-between gap-1 sm:gap-2">
-                    <span className="text-sm sm:text-[15px] font-semibold text-stone-800">{meta.name}</span>
+                    <span className="flex items-baseline gap-1.5 min-w-0">
+                      <span className="font-display text-sm sm:text-[15px] font-semibold text-stone-800 tracking-wide">{meta.name}</span>
+                      {meta.badge && !active && (
+                        <span className="text-[9px] tracking-[0.1em] text-indigo-700 border border-indigo-200 bg-indigo-50 rounded px-1 py-px leading-tight shrink-0">{meta.badge}</span>
+                      )}
+                    </span>
                     {active ? (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-indigo-600">
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-indigo-600 shrink-0">
                         <Check size={12} strokeWidth={2.5} />
                         使用中
                       </span>
                     ) : (
-                      <span className="text-[10px] tracking-wide text-stone-400">{meta.en}</span>
+                      <span className="text-[10px] tracking-wide text-stone-400 shrink-0">{meta.en}</span>
                     )}
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-stone-500">{meta.tagline}</p>
@@ -187,7 +192,7 @@ export default function ThemeSwitcherModal(): JSX.Element | null {
               <span className="mx-1.5 text-stone-300">·</span>
               {current.note}
             </p>
-            <p className="mt-0.5 text-[11px] text-stone-400">默认主题为「晨白」，可随时在右上角头像菜单的「主题」入口重新切换。</p>
+            <p className="mt-0.5 text-[11px] text-stone-400">默认主题为「晨白」，另有松墨、青瓷、靛青、绛纸、夜墨五套新主题，可随时在右上角头像菜单的「主题」入口重新切换。</p>
           </div>
           <button
             type="button"

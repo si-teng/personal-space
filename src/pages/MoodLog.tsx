@@ -41,6 +41,16 @@ type PendingConfirm =
   | { kind: 'entry'; entry: MoodEntry }
   | { kind: 'template'; template: MoodTemplate };
 
+/** 月份键（YYYY-MM）→ 英文月份名，用于月份分隔标题右侧的小标注 */
+const MONTH_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December',
+];
+function monthEn(monthKey: string): string {
+  const month = Number(monthKey.split('-')[1]);
+  return month >= 1 && month <= 12 ? MONTH_EN[month - 1] : '';
+}
+
 /**
  * 日志页（桌面端双栏时间轴）。
  *
@@ -412,33 +422,33 @@ export default function MoodLog() {
   })();
 
   return (
-    <div className="min-h-screen bg-warm-white px-4 sm:px-6 py-6">
+    <div className="min-h-screen bg-warm-white px-4 sm:px-6 pt-8 sm:pt-10 pb-6">
       <div className="max-w-6xl mx-auto">
-        {/* 页面标题区：搜索结果计数、搜索、筛选、管理（按月份筛选统一放在左侧「按月浏览」） */}
-        <div className="flex flex-wrap items-center gap-3 mb-6">
-          <h1 className="text-2xl sm:text-3xl font-bold text-stone-800">日志</h1>
-          <span className="text-sm text-stone-400">
-            {filteredEntries.length}/{entries.length} 条
+        {/* 页面标题区：衬线主标题 + 计数、搜索、筛选、管理（按月份筛选统一放在左侧「按月浏览」） */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 mb-7">
+          <h1 className="page-title text-3xl leading-none">日志</h1>
+          <span className="font-num text-sm text-stone-400">
+            {filteredEntries.length} / {entries.length} 则
           </span>
 
           <div className="ml-auto flex items-center gap-2">
             <div className="relative">
-              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
               <input
                 type="text"
                 value={keyword}
                 onChange={(event) => setKeyword(event.target.value)}
                 placeholder="搜索日志…"
-                className="w-44 sm:w-56 pl-9 pr-3 py-2 text-sm border border-stone-200 rounded-lg bg-white outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-40 sm:w-52 pl-9 pr-3 py-2 text-sm border border-stone-200 rounded-xl bg-white/70 outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-500/20"
               />
             </div>
             <button
               type="button"
               onClick={() => setSidebarOpen((open) => !open)}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm border rounded-lg transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm border rounded-xl transition-colors ${
                 sidebarOpen
-                  ? 'border-indigo-200 bg-indigo-50 text-indigo-600'
-                  : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-50'
+                  ? 'border-indigo-200 bg-indigo-50 text-indigo-700'
+                  : 'border-stone-200 bg-white/70 text-stone-600 hover:border-stone-300 hover:text-stone-800'
               }`}
               title="显示或收起筛选栏"
             >
@@ -447,7 +457,7 @@ export default function MoodLog() {
             <button
               type="button"
               onClick={() => setManageOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm border border-stone-200 rounded-lg bg-white text-stone-600 hover:bg-stone-50"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm border border-stone-200 rounded-xl bg-white/70 text-stone-600 hover:border-stone-300 hover:text-stone-800 transition-colors"
             >
               <Settings size={15} /> 管理
             </button>
@@ -459,54 +469,42 @@ export default function MoodLog() {
           此前用 lg:grid-cols-[226px_minmax(0,1fr)]，收起后左列仍占 226px，
           卡片被挤成窄条、右侧大片留白。
         */}
-        <div className="flex flex-col lg:flex-row gap-8 items-start">
-          {/* 左栏：按月浏览 / 标签筛选 / 心情筛选（参考首页 28% 比例） */}
+        <div className="flex flex-col lg:flex-row gap-8 lg:gap-12 items-start">
+          {/* 左栏：按月浏览 / 标签筛选 / 心情筛选 —— 细线分组列表，不再叠放白卡片 */}
           {sidebarOpen && (
-            <aside className="w-full lg:w-[28%] lg:shrink-0 space-y-4 lg:sticky lg:top-24 min-w-0">
-              <section className="bg-white rounded-2xl border border-stone-100 p-5 shadow-sm">
-                <h2 className="text-sm font-medium text-stone-400 mb-3">按月浏览</h2>
+            <aside className="w-full lg:w-[23%] lg:shrink-0 lg:sticky lg:top-24 min-w-0 lg:pt-1.5">
+              <section className="pb-5 mb-5 border-b border-stone-200">
+                <h2 className="facet-label">按月浏览</h2>
                 <div className="space-y-0.5">
                   <button
                     type="button"
                     onClick={() => setMonthFilter('all')}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
-                      monthFilter === 'all'
-                        ? 'bg-indigo-50 text-indigo-700 font-medium'
-                        : 'text-stone-600 hover:bg-stone-50'
-                    }`}
+                    className={`facet-row ${monthFilter === 'all' ? 'is-active' : ''}`}
                   >
                     <span>所有日志</span>
-                    <span className="text-xs text-stone-400">{entries.length}</span>
+                    <span className="font-num text-xs text-stone-400">{entries.length}</span>
                   </button>
                   {months.map((month) => (
                     <button
                       key={month.monthKey}
                       type="button"
                       onClick={() => setMonthFilter(month.monthKey)}
-                      className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-sm transition-colors ${
-                        monthFilter === month.monthKey
-                          ? 'bg-indigo-50 text-indigo-700 font-medium'
-                          : 'text-stone-600 hover:bg-stone-50'
-                      }`}
+                      className={`facet-row ${monthFilter === month.monthKey ? 'is-active' : ''}`}
                     >
-                      <span>{month.label}</span>
-                      <span className="text-xs text-stone-400">{month.count}</span>
+                      <span className="truncate">{month.label}</span>
+                      <span className="font-num text-xs text-stone-400">{month.count}</span>
                     </button>
                   ))}
                 </div>
               </section>
 
-              <section className="bg-white rounded-2xl border border-stone-100 p-5 shadow-sm">
-                <h2 className="text-sm font-medium text-stone-400 mb-3">标签筛选</h2>
+              <section className="pb-5 mb-5 border-b border-stone-200">
+                <h2 className="facet-label">标签筛选</h2>
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => setActiveTag('全部')}
-                    className={`px-3 py-1.5 rounded-full text-sm transition-colors ${
-                      activeTag === '全部'
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
-                    }`}
+                    className={`chip ${activeTag === '全部' ? 'is-active' : ''}`}
                   >
                     全部
                   </button>
@@ -515,11 +513,7 @@ export default function MoodLog() {
                       key={tag}
                       type="button"
                       onClick={() => setActiveTag(tag)}
-                      className={`px-3 py-1.5 rounded-full text-sm transition-colors ${
-                        activeTag === tag
-                          ? 'bg-indigo-600 text-white'
-                          : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
-                      }`}
+                      className={`chip ${activeTag === tag ? 'is-active' : ''}`}
                     >
                       {tag}
                     </button>
@@ -527,22 +521,16 @@ export default function MoodLog() {
                 </div>
               </section>
 
-              <section className="bg-white rounded-2xl border border-stone-100 p-5 shadow-sm">
-                <h2 className="text-sm font-medium text-stone-400 mb-3">心情筛选</h2>
+              <section className="pb-1">
+                <h2 className="facet-label">心情筛选</h2>
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button"
                     onClick={() => setActiveMood('全部')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm transition-colors ${
-                      activeMood === '全部'
-                        ? 'bg-indigo-600 text-white'
-                        : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
-                    }`}
+                    className={`chip ${activeMood === '全部' ? 'is-active' : ''}`}
                   >
                     <span>全部心情</span>
-                    <span className={`text-xs tabular-nums ${activeMood === '全部' ? 'text-indigo-100' : 'text-stone-400'}`}>
-                      {baseEntries.length}
-                    </span>
+                    <span className="font-num text-[11px] opacity-70">{baseEntries.length}</span>
                   </button>
                   {customMoods.map((mood) => {
                     const selected = activeMood === mood.id;
@@ -551,17 +539,11 @@ export default function MoodLog() {
                         key={mood.id}
                         type="button"
                         onClick={() => setActiveMood(mood.id)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm transition-colors ${
-                          selected
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-stone-100 text-stone-600 hover:bg-stone-200'
-                        }`}
+                        className={`chip ${selected ? 'is-active' : ''}`}
                       >
                         <span>{mood.icon}</span>
                         <span>{mood.name}</span>
-                        <span className={`text-xs tabular-nums ${selected ? 'text-indigo-100' : 'text-stone-400'}`}>
-                          {moodCounts.get(mood.id) ?? 0}
-                        </span>
+                        <span className="font-num text-[11px] opacity-70">{moodCounts.get(mood.id) ?? 0}</span>
                       </button>
                     );
                   })}
@@ -573,7 +555,7 @@ export default function MoodLog() {
           {/* 右栏：时间轴主区 */}
           <section className="w-full flex-1 min-w-0">
             {groups.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-stone-100 py-16 text-center shadow-sm">
+              <div className="border border-dashed border-stone-300 rounded-2xl py-16 text-center">
                 <p className="text-4xl mb-3">📔</p>
                 <p className="text-base text-stone-400">
                   {entries.length === 0 ? '还没有日志记录' : '没有符合条件的日志'}
@@ -584,13 +566,17 @@ export default function MoodLog() {
               </div>
             ) : (
               groups.map((month) => (
-                <div key={month.monthKey} className="mb-8">
-                  <h2 className="text-lg font-bold text-stone-700 mb-3">{month.label}</h2>
+                <div key={month.monthKey} className="mb-9">
+                  <div className="month-head">
+                    <h2>{month.label}</h2>
+                    <div className="rule" />
+                    <span className="en">{monthEn(month.monthKey)}</span>
+                  </div>
 
                   {month.days.map((day) => (
                     <div
                       key={day.dateKey}
-                      className="grid grid-cols-[52px_20px_minmax(0,1fr)] gap-x-3 mb-4"
+                      className="grid grid-cols-[42px_18px_minmax(0,1fr)] sm:grid-cols-[54px_22px_minmax(0,1fr)] gap-x-3 sm:gap-x-4 mb-5"
                     >
                       {day.entries.map((entry, index) => {
                         const mood = getMoodById(entry.mood);
@@ -613,14 +599,14 @@ export default function MoodLog() {
 
                         return (
                           <React.Fragment key={entry.id}>
-                            {/* 日期列：只在当天第一条显示 */}
-                            <div className="text-right pt-4">
+                            {/* 日期列：只在当天第一条显示；大号衬线数字 + 细字距星期 */}
+                            <div className="text-right pt-3 sm:pt-4">
                               {index === 0 && (
                                 <>
-                                  <div className="text-2xl font-semibold text-stone-800 leading-none">
+                                  <div className="font-num text-[26px] sm:text-[30px] font-normal text-stone-800 leading-none">
                                     {day.day}
                                   </div>
-                                  <div className="text-sm text-stone-400 mt-1.5">{day.weekday}</div>
+                                  <div className="text-[11px] sm:text-xs text-stone-400 mt-1.5 tracking-[0.12em]">{day.weekday}</div>
                                 </>
                               )}
                             </div>
@@ -635,20 +621,21 @@ export default function MoodLog() {
                               />
                             </div>
 
-                            {/* 卡片：不加入场动画——列表重渲染会让动画反复重启，卡片长期停在半透明状态 */}
+                            {/* 卡片：发丝线边框替代阴影；不加入场动画——列表重渲染会让动画反复重启，卡片长期停在半透明状态 */}
                             <article
                               onClick={() => setExpandedId(expanded ? null : entry.id)}
-                              className="mb-4 bg-white rounded-2xl border border-stone-100 p-5 shadow-sm hover:shadow-md transition-shadow cursor-pointer min-w-0"
+                              className="bg-white rounded-2xl border border-stone-200 px-4 sm:px-6 py-4 sm:py-5 hover:border-stone-300 transition-colors cursor-pointer min-w-0"
                             >
-                              <div className="flex items-center gap-2.5 mb-2">
-                                <span className="text-base font-semibold text-stone-800">
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mb-2.5 text-xs text-stone-400">
+                                <span className="font-num text-[15px] text-stone-700">
                                   {formatTime(entry.createdAt)}
                                 </span>
-                                <span className="text-sm text-stone-500">
+                                <span className="w-px h-3 bg-stone-200" />
+                                <span className="inline-flex items-center gap-1 text-stone-500">
                                   {mood.icon} {mood.name}
                                 </span>
                                 {template && (
-                                  <span className="ml-auto text-sm text-stone-400 truncate">
+                                  <span className="ml-auto text-xs text-stone-400 truncate tracking-wide">
                                     《{template.name}》
                                   </span>
                                 )}
@@ -656,11 +643,11 @@ export default function MoodLog() {
 
                               {expanded ? (
                                 <div
-                                  className="prose max-w-none text-base text-stone-700 break-words"
+                                  className="prose max-w-none text-[15px] sm:text-base text-stone-700 break-words"
                                   dangerouslySetInnerHTML={{ __html: entry.content }}
                                 />
                               ) : (
-                                <p className="text-base leading-7 text-stone-700 break-words line-clamp-3">
+                                <p className="text-[15px] sm:text-base leading-[1.85] text-stone-700 break-words line-clamp-3">
                                   {summary}
                                 </p>
                               )}
@@ -703,11 +690,11 @@ export default function MoodLog() {
                               )}
 
                               {(entry.tags || []).length > 0 && (
-                                <div className="flex flex-wrap gap-2 mt-3">
+                                <div className="flex flex-wrap gap-1.5 mt-3.5">
                                   {(entry.tags || []).map((tag) => (
                                     <span
                                       key={tag}
-                                      className="px-3 py-1 rounded-full border border-stone-200 text-sm text-stone-600"
+                                      className="px-2.5 py-0.5 rounded-lg border border-stone-200 text-xs text-stone-500 tracking-wide"
                                     >
                                       {tag}
                                     </span>
@@ -716,7 +703,7 @@ export default function MoodLog() {
                               )}
 
                               {(entry.location || weatherOption || count > 0) && (
-                                <div className="flex flex-wrap items-center gap-3 mt-3 text-sm text-stone-400">
+                                <div className="flex flex-wrap items-center gap-3 mt-3 text-xs text-stone-400">
                                   {entry.location && (
                                     <span className="inline-flex items-center gap-1">
                                       <MapPin size={14} /> {entry.location}
@@ -753,8 +740,8 @@ export default function MoodLog() {
                                 </div>
                               ) : (
                                 hasMore && (
-                                  <div className="mt-3 inline-flex items-center gap-1 text-sm text-stone-400">
-                                    <ChevronDown size={15} /> 点击展开全文
+                                  <div className="mt-3 inline-flex items-center gap-1 text-xs tracking-wide text-stone-400">
+                                    <ChevronDown size={14} /> 点击展开全文
                                   </div>
                                 )
                               )}

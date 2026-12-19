@@ -303,7 +303,7 @@ export const LongTermMatterModal: React.FC<LongTermMatterModalProps> = ({
                   <span className="text-xs font-medium text-stone-500">事项图标</span>
                   <span className="text-[11px] text-stone-400">选择 1 个 · 共 {MATTER_ICONS.length} 个</span>
                 </div>
-                <div className="grid grid-cols-8 gap-1.5">
+                <div className="grid grid-cols-8 sm:grid-cols-10 gap-1.5">
                   {MATTER_ICONS.map((item) => (
                     <button
                       key={item}

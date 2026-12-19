@@ -257,47 +257,45 @@ function Navigation() {
   return (
     <>
     {demoMode && (
-      <div className="fixed top-0 left-0 right-0 z-[60] bg-amber-50 border-b border-amber-200">
+      <div className="fixed top-0 left-0 right-0 z-[60] notice-strip">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-9 flex items-center justify-between gap-3">
-          <span className="text-[11px] sm:text-xs text-amber-800 truncate">
-            <span className="sm:hidden">体验模式：示例数据不会保存</span>
-            <span className="hidden sm:inline">体验模式：正在浏览示例数据，所有改动不会保存，刷新即还原</span>
+          <span className="flex items-center gap-2 text-[11px] sm:text-xs tracking-wide truncate min-w-0">
+            <span className="notice-dot" />
+            <span className="sm:hidden truncate">体验模式 · 示例数据不会保存</span>
+            <span className="hidden sm:inline truncate">体验模式 · 正在浏览示例数据，所有改动不会保存，刷新即还原</span>
           </span>
           <button
             onClick={handleSignOut}
-            className="shrink-0 text-[11px] sm:text-xs font-medium text-amber-900 underline underline-offset-2 hover:text-amber-700"
+            className="shrink-0 text-[11px] sm:text-xs notice-link"
           >
             退出体验
           </button>
         </div>
       </div>
     )}
-    <nav className={`fixed left-0 right-0 z-50 bg-warm-white/90 backdrop-blur-sm border-b border-stone-200 ${demoMode ? 'top-9' : 'top-0'}`}>
+    <nav className={`fixed left-0 right-0 z-50 bg-warm-white/90 backdrop-blur-md border-b border-stone-200 ${demoMode ? 'top-9' : 'top-0'}`}>
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        <div className="flex items-center justify-between h-16">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            <Link to="/" className="flex items-center gap-2 text-indigo-700 font-medium shrink-0">
-              <span className="text-lg sm:text-xl whitespace-nowrap">个人空间</span>
-            </Link>
-          </div>
+        <div className="flex items-center justify-between gap-4 h-16">
+          <Link to="/" className="flex items-center gap-2.5 shrink-0" aria-label="个人空间首页">
+            <span className="seal-mark">记</span>
+            <span className="flex flex-col leading-none">
+              <span className="font-display text-[17px] text-stone-800 tracking-[0.08em]">个人空间</span>
+              <span className="hidden sm:block mt-1 text-[8px] tracking-[0.26em] uppercase text-stone-400">Personal Space</span>
+            </span>
+          </Link>
 
-          {/* Desktop Navigation */}
-          <div className="hidden md:flex items-center gap-1">
+          {/* Desktop Navigation：文字 + 主色短下划线 */}
+          <div className="hidden md:flex items-center gap-7 lg:gap-9">
             {navItems.map((item) => {
-              const Icon = item.icon;
               const isActive = isNavActive(item.path);
               return (
                 <Link
                   key={item.path}
                   to={item.path}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all duration-200 ${
-                    isActive
-                      ? 'bg-indigo-100 text-indigo-700'
-                      : 'text-stone-600 hover:bg-stone-100 hover:text-stone-800'
-                  }`}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`nav-link ${isActive ? 'is-active' : ''}`}
                 >
-                  <Icon size={18} />
-                  <span>{item.label}</span>
+                  {item.label}
                 </Link>
               );
             })}
